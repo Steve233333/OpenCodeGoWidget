@@ -10,56 +10,45 @@ enum ModelRegistry {
     static let cacheDateKey = "go_model_ids_date"
     static let ttl: TimeInterval = 24 * 3600
 
-    // 回退列表：当前 Go 全量 38 项（API 2026-09-17 快照），保证首装/断网时即有完整图例
-    // 顺序与 API 返回一致，兼容文档表
-    // 2026-09-17 刷新：补 union-alpha / omen-alpha / hy4-preview / qwen3.8-flash / glm-5.3-flash /
-    // longcat-2.0 / grok-4.6 / deepseek-v4.1-flash / deepseek-flash；ox-alpha-free 8-28 已下架，移除。
+    // 回退列表：2026-12-02 官方 Console 配额表快照，保证首装/断网时不会退回已下架模型。
+    // 顺序与 Console 的 Go 5h 配额顺序一致。
     static let fallbackOrdered: [String] = [
-        "crouton-alpha-free",
-        "longcat-2.5-free",
-        "minimax-m3",
-        "minimax-m2.7",
-        "minimax-m2.5",
         "kimi-k3",
-        "kimi-k2.7-code",
-        "kimi-k2.6",
-        "longcat-2.0",
-        "kimi-k2.5",
-        "glm-5.2",
-        "glm-5.3-flash",
-        "glm-5.3",
-        "glm-5.1",
-        "glm-5",
-        "deepseek-v4-pro",
-        "deepseek-v4-flash",
-        "deepseek-flash",
-        "deepseek-v4.1-flash",
-        "deepseek-v4-flash-vision-exp",
-        "qwen3.7-max",
+        "gemini-4-argon",
         "qwen3.8-max",
-        "qwen3.8-flash",
-        "qwen3.7-plus",
-        "qwen3.6-plus",
-        "qwen3.5-plus",
-        "mimo-v2-pro",
-        "mimo-v2-omni",
-        "mimo-v2.5-pro",
-        "mimo-v2.5",
+        "grok-4.7",
+        "step-5",
+        "qwen4-max",
+        "kimi-k3.1-pro",
+        "deepseek-v4-pro",
         "hy4-preview",
-        "hy4-flash-free",
-        "hy3",
-        "union-alpha",
-        "hy3-preview",
         "gpt-5.6-luna",
-        "grok-4.5",
-        "grok-4.6",
-        "muse-spark-1.3-contributor",
+        "glm-5.3",
+        "hy4",
+        "minimax-m3",
+        "mimo-v2.6-pro",
+        "claude-haiku-5-5",
+        "minimax-m3.1-flash",
+        "gpt-6-luna",
+        "hy3",
+        "qwen3.7-plus",
+        "qwen3.8-flash",
+        "glm-5.3-flash",
+        "longcat-2.5",
+        "mimo-v2.6-flash",
+        "deepseek-v4.1-flash",
         "muse-spark-1.2-contributor",
-        "omen-alpha",
+        "muse-spark-1.3-contributor",
+        "hy4-flash",
+        "beam-contributor",
+        "iceman-contributor-free",
     ]
 
     /// 缓存里必须出现的模型，缺任何一个都视为过期（否则数量凑够也发现不了漏抓）
-    static let requiredKeys: Set<String> = ["crouton-alpha-free", "longcat-2.5-free", "kimi-k3", "qwen3.7-max", "qwen3.7-plus", "mimo-v2-pro", "union-alpha"]
+    static let requiredKeys: Set<String> = [
+        "kimi-k3", "qwen3.8-max", "gpt-6-luna", "hy4-flash",
+        "longcat-2.5", "iceman-contributor-free",
+    ]
 
     private static let logger = Logger(subsystem: "com.steve233.opencodego", category: "ModelRegistry")
     private static let endpoint = URL(string: "https://opencode.ai/zen/go/v1/models")!

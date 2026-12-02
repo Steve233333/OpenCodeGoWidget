@@ -173,7 +173,13 @@ def _rewrite_go_model(parsed):
     # Friendly alias: ox-alpha-go -> ox-alpha-free (Go upstream id is ox-alpha-free; Zen is x-preview-f-free)
     GO_ALIASES = {
         "ox-alpha": "ox-alpha-free",
-        "longcat-2.5-preview-free": "longcat-2.5-free",
+        "longcat-2.5-preview-free": "longcat-2.5",
+        "hy4-flash-free": "hy4-flash",
+        "beam-free": "beam-contributor",
+        "longcat-2.0": "longcat-2.5",
+        "longcat-2.5-free": "longcat-2.5",
+        "step-5-preview": "step-5",
+        "gemini-4-argon-contributor": "gemini-4-argon",
     }
     mapped = GO_ALIASES.get(bare, bare)
     parsed["model"] = mapped

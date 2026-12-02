@@ -42,6 +42,8 @@ from pathlib import Path
 
 GO_MODELS_URL = "https://opencode.ai/zen/go/v1/models"
 GO_DOCS_URLS = ["https://opencode.ai/docs/zh-cn/go/", "https://opencode.ai/docs/go/"]
+GO_CONSOLE_URL = "https://opencode.ai/console/go"
+GO_QUOTA_URLS = [GO_CONSOLE_URL] + GO_DOCS_URLS
 ZEN_MODELS_URL = "https://opencode.ai/zen/v1/models"
 TTL_SECONDS = 24 * 3600
 TIMEOUT = 10
@@ -91,12 +93,28 @@ DISPLAY_NAME_OVERRIDES = {
     "muse-spark-1.2-contributor": "Muse Spark 1.2 Contributor",
     "muse-spark-1.3-contributor-free": "Muse Spark 1.3 Contributor Free",
     "hy4-preview": "Hy4-Preview",
-    "hy4-flash-free": "Hy4 Flash Free",
     # 2026-09-22：Codex 桌面端的模型选择器会把**开头的 "GPT-" 吃掉**（models.json 里明明是
     # "GPT-5.6-Luna (Go)"，列表里显示成 "5.6 Luna (Go)"，用户来问"前面的 GPT 去哪了"）。
     # 换成空格写法（和官方文档 "GPT 5.6 Luna" 一致）绕开它的前缀规则。
     "gpt-5.6-luna": "GPT 5.6 Luna",
     "crouton-alpha-free": "Crouton Alpha Free",
+}
+
+# 这些官方显示名本身带空格，不再按 Go 传统替换成连字符；也不做手工钉死，
+# 这样官网后续改名时下一轮同步会自动跟上。
+SPACE_DISPLAY_IDS = {
+    "hy4-flash",
+    "beam-contributor",
+    "longcat-2.5",
+    "step-5",
+    "iceman-contributor-free",
+}
+SPACE_DISPLAY_FALLBACK = {
+    "hy4-flash": "Hy4 Flash",
+    "beam-contributor": "Beam Contributor",
+    "longcat-2.5": "LongCat-2.5",
+    "step-5": "Step 5",
+    "iceman-contributor-free": "Iceman Contributor Free",
 }
 
 # 手工实测档位覆盖层（唯一权威手工来源；首次运行自动从 reasoning_registry.json 迁移）
@@ -120,7 +138,10 @@ MODELSDEV_TTL = 24 * 3600
 # 手工实测过的 context 覆盖（优先于 models.dev；如 hy3 实测 262144，models.dev 写 256000）
 CONTEXT_OVERRIDES = {
     "hy3": 262144,
-    "hy4-flash-free": 1048576,
+    "hy4-flash": 1048576,
+    "beam-contributor": 1048576,
+    "longcat-2.5": 1000000,
+    "step-5": 1000000,
     # 2026-09-17 union-alpha：网关报错原文 "the maximum context length is 262144 tokens including
     # the completion"（超长输入实测，300k 词被拒）；models.dev 同为 262144 / output 131072，
     # max_tokens 上限实测 131072（"max_tokens exceeds maximum of 131072"）。钉住防止上游元数据漂移。
@@ -128,9 +149,12 @@ CONTEXT_OVERRIDES = {
 }
 
 # models.dev 的元数据偶尔会晚于网关；新模型先用实测值钉住。Codex 只认
-# text/image/audio，Hy4 Flash Free 官方声明是 text+image（没有 audio）。
+# text/image/audio，Hy4 Flash 官方声明是 text+image（没有 audio）。
 INPUT_MODALITY_OVERRIDES = {
-    "hy4-flash-free": ["text", "image"],
+    "hy4-flash": ["text", "image"],
+    "beam-contributor": ["text"],
+    "longcat-2.5": ["text", "image"],
+    "step-5": ["text", "image"],
 }
 
 # Codex models.json schema 的 input_modalities 只认这三个（2026-09-05 副本卡 logo 实锤：
@@ -144,24 +168,92 @@ def _sanitize_modalities(mod):
     kept = [v for v in (mod.get("input") or []) if v in ALLOWED_INPUT_MODALITIES]
     return kept or None
 
-# Fallback 31 ids (2026-08-28 live snapshot)
+# Fallback 29 ids (2026-12-02 Console quota snapshot)
 FALLBACK_IDS = [
-    "crouton-alpha-free",
-    "longcat-2.5-free",
-    "minimax-m3","minimax-m2.7","minimax-m2.5","kimi-k3","kimi-k2.7-code","kimi-k2.6",
-    "longcat-2.0","kimi-k2.5","glm-5.2","glm-5.3-flash","glm-5.3","glm-5.1","glm-5",
-    "deepseek-v4-pro","deepseek-v4-flash","deepseek-v4-flash-vision-exp",
-    "qwen3.7-max","qwen3.8-max","qwen3.7-plus","qwen3.6-plus","qwen3.5-plus",
-    "mimo-v2-pro","mimo-v2-omni","mimo-v2.5-pro","mimo-v2.5","hy3","hy3-preview",
-    "gpt-5.6-luna","grok-4.5","grok-4.6","muse-spark-1.2-contributor",
-    "union-alpha",
-    "hy4-flash-free",
+    "kimi-k3", "gemini-4-argon", "qwen3.8-max", "grok-4.7", "step-5",
+    "qwen4-max", "kimi-k3.1-pro", "deepseek-v4-pro", "hy4-preview",
+    "gpt-5.6-luna", "glm-5.3", "hy4", "minimax-m3", "mimo-v2.6-pro",
+    "claude-haiku-5-5", "minimax-m3.1-flash", "gpt-6-luna", "hy3",
+    "qwen3.7-plus", "qwen3.8-flash", "glm-5.3-flash", "longcat-2.5",
+    "mimo-v2.6-flash", "deepseek-v4.1-flash", "muse-spark-1.2-contributor",
+    "muse-spark-1.3-contributor", "hy4-flash", "beam-contributor",
+    "iceman-contributor-free",
 ]
 
 GO_ALIASES = {
     "ox-alpha": "ox-alpha-free",
-    "longcat-2.5-preview-free": "longcat-2.5-free",
+    "longcat-2.5-preview-free": "longcat-2.5",
+    "hy4-flash-free": "hy4-flash",
+    "beam-free": "beam-contributor",
+    "longcat-2.0": "longcat-2.5",
+    "longcat-2.5-free": "longcat-2.5",
+    "step-5-preview": "step-5",
+    "gemini-4-argon-contributor": "gemini-4-argon",
 }
+
+# 上游把限时免费模型转成正式付费 ID 时，目录条目原地迁移，不留下两个名字。
+GO_MODEL_RENAMES = {
+    "hy4-flash-free": "hy4-flash",
+    "beam-free": "beam-contributor",
+    "longcat-2.0": "longcat-2.5",
+    "longcat-2.5-free": "longcat-2.5",
+    "step-5-preview": "step-5",
+    "gemini-4-argon-contributor": "gemini-4-argon",
+}
+
+# 这些免费条目已从官网目录下架，也没有同血统的付费替代；等 12 小时只会在
+# 选择器里继续暴露必然失败的选项，因此确认下架后直接移除。
+GO_RETIRED_IDS = {
+    "crouton-alpha-free",
+    "space-bunny-free",
+    "minimax-m3.1-flash-free",
+    "step-5-preview-free",
+    "cat-jam-free",
+}
+
+
+def migrate_renamed_go_models(models):
+    """Apply known Go model ID migrations in place.
+
+    Returns ``(renamed, removed_duplicates)``. If both the old and new IDs are
+    already present, the old duplicate is removed; otherwise the existing entry
+    keeps its metadata and only changes its slug. This avoids waiting for the
+    12-hour missing-model grace period when upstream promotes a model.
+    """
+    existing = {m.get("slug", "") for m in models if isinstance(m, dict)}
+    renamed, removed = [], []
+    for m in list(models):
+        if not isinstance(m, dict):
+            continue
+        slug = m.get("slug", "")
+        if not slug.endswith("-go"):
+            continue
+        old_id = slug[:-3]
+        new_id = GO_MODEL_RENAMES.get(old_id)
+        if not new_id:
+            continue
+        new_slug = new_id + "-go"
+        if new_slug in existing and new_slug != slug:
+            models.remove(m)
+            existing.discard(slug)
+            removed.append(slug)
+            continue
+        m["slug"] = new_slug
+        m["display_name"] = _display_name_for(new_id, "Go", None)
+        existing.discard(slug)
+        existing.add(new_slug)
+        renamed.append((slug, new_slug))
+    for m in list(models):
+        if not isinstance(m, dict):
+            continue
+        slug = m.get("slug", "")
+        if not slug.endswith("-go"):
+            continue
+        if slug[:-3] in GO_RETIRED_IDS:
+            models.remove(m)
+            existing.discard(slug)
+            removed.append(slug)
+    return renamed, removed
 
 # Display name -> id map for quota table (normalized)
 DISPLAY_TO_ID = {
@@ -358,6 +450,18 @@ def parse_quota_rows(html):
                      _cell_value(cells[2]), _cell_value(cells[3])))
     return rows
 
+
+def parse_console_quota_ids(html):
+    """Parse the current Console table's stable ``tr[data-model]`` ids."""
+    if not isinstance(html, str) or "data-model" not in html:
+        return []
+    out = []
+    for raw in re.findall(r'<tr\b[^>]*\bdata-model="([^"]+)"', html, re.IGNORECASE):
+        rid = raw.strip().lower()
+        if rid and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", rid) and rid not in out:
+            out.append(rid)
+    return out
+
 def _quota_page_key():
     """本次（或缓存里上次成功抓取）配额页的归一化文本。"""
     if LAST_QUOTA_PAGE:
@@ -437,13 +541,25 @@ def fetch_quota_ids(timeout=TIMEOUT):
     """Fetch Go quota table as ids; auto-detect free rows (三列全 -/限免 => free) like Widget."""
     global LAST_QUOTA_PAGE, LAST_QUOTA_FETCH_VALID
     LAST_QUOTA_FETCH_VALID = False
-    for url in GO_DOCS_URLS:
+    for url in GO_QUOTA_URLS:
         try:
             req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0","Accept":"*/*"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 html = r.read().decode(errors="replace")
-            rows = parse_quota_rows(html)
             page_key = _norm_key(_strip_tags(html))
+            console_ids = parse_console_quota_ids(html)
+            if len(console_ids) >= 10:
+                LAST_QUOTA_PAGE = page_key
+                LAST_QUOTA_FETCH_VALID = True
+                try:
+                    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    qc = {"ids": console_ids, "fetchedAt": int(time.time()), "page_norm": page_key}
+                    (CACHE_DIR / "go_quota_cache.json").write_text(json.dumps(qc, ensure_ascii=False))
+                except Exception:
+                    pass
+                _log(f"quota console {url} -> {len(console_ids)} ids")
+                return console_ids
+            rows = parse_quota_rows(html)
             # filter header row and price table
             filtered = []
             for x in rows:
@@ -855,10 +971,14 @@ def _display_name_base(remote_id, suffix, official_name=None):
     if official:
         if suffix != "Go":
             return f"{official} ({suffix})"
+        if remote_id in SPACE_DISPLAY_IDS:
+            return f"{official} ({suffix})"
         # 官方名照抄词序/大小写，只把空格换成连字符对齐 Go 组习惯；Muse 保留空格
         base = official.replace(" ", "-")
         base = base.replace("Muse-Spark", "Muse Spark").replace("Gpt-", "GPT-").replace("Glm-", "GLM-")
         return f"{base} ({suffix})"
+    if suffix == "Go" and remote_id in SPACE_DISPLAY_FALLBACK:
+        return f"{SPACE_DISPLAY_FALLBACK[remote_id]} ({suffix})"
     if suffix == "Zen":
         if remote_id == "big-pickle":
             base = "Big Pickle Free"
@@ -1007,6 +1127,11 @@ def sync(force=False, dry_run=False):
     j = load_models_json()
     catalog_recovered = j.pop("_catalog_recovered", [])
     models = j.get("models", [])
+    renamed_models, removed_duplicates = migrate_renamed_go_models(models)
+    if renamed_models:
+        _log(f"catalog rename {renamed_models}")
+    if removed_duplicates:
+        _log(f"catalog remove duplicate old ids {removed_duplicates}")
     existing_slugs = {m["slug"] for m in models}
     max_prio = max((m.get("priority", 0) for m in models), default=0)
 
@@ -1174,7 +1299,7 @@ def sync(force=False, dry_run=False):
 
     if not to_add and not pruned:
         # 即使无增删，也可能有上下文/档位更新或悬停提示归一化
-        changed_fields = locals().get("updated", 0) or 0
+        changed_fields = (locals().get("updated", 0) or 0) + len(renamed_models) + len(removed_duplicates)
         if changed_fields == 0 and desc_norm == 0 and not catalog_recovered:
             _log("no new models to add and no prune")
             return 0

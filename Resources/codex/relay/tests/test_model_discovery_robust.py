@@ -40,6 +40,9 @@ def _fake_html(rows):
 def t_quota_parse_malformed():
     # monkey patch urlopen to return our fake html
     orig = md.urllib.request.urlopen
+    orig_cache_dir = md.CACHE_DIR
+    cache_dir = tempfile.mkdtemp(prefix="md-quota-parse-")
+    md.CACHE_DIR = pathlib.Path(cache_dir)
     def fake_open(req, timeout=10):
         class R:
             def __enter__(self): return self
@@ -51,6 +54,15 @@ def t_quota_parse_malformed():
                 ("Free Model","-","-","-"),
                 ("Grok 4.6","abc","def","ghi"),  # non-numeric should be filtered except free
                 ("Qwen","100","200","300"),
+                ("Kimi K3","98","196","392"),
+                ("GLM 5.3","2640","5280","10560"),
+                ("GPT 5.6 Luna","2050","4100","8200"),
+                ("GPT 6 Luna","4230","8460","16900"),
+                ("Hy4","2710","5420","10800"),
+                ("MiniMax M3","3210","6420","9620"),
+                ("MiMo V2.6 Pro","3260","6520","13000"),
+                ("Claude Haiku 5.5","3850","7700","15400"),
+                ("Qwen3.8 Flash","5400","10800","16200"),
             ]).encode()
         return R()
     md.urllib.request.urlopen = fake_open
@@ -61,6 +73,20 @@ def t_quota_parse_malformed():
         assert "qwen" in ids or "qwen-0" in ids or len(ids)>=1
     finally:
         md.urllib.request.urlopen = orig
+        md.CACHE_DIR = orig_cache_dir
+        shutil.rmtree(cache_dir, ignore_errors=True)
+
+
+def t_console_quota_ids_prefer_stable_data_model_attr():
+    html = """
+    <table>
+      <tr data-hk="x" data-model="hy4-flash"><td>Hy4 flash</td></tr>
+      <tr data-model="longcat-2.5"><td>LongCat-2.5</td></tr>
+      <tr data-model="iceman-contributor-free"><td>Iceman</td></tr>
+    </table>
+    """
+    ids = md.parse_console_quota_ids(html)
+    assert ids == ["hy4-flash", "longcat-2.5", "iceman-contributor-free"], ids
 
 def t_quota_html_injection():
     orig = md.urllib.request.urlopen
@@ -292,43 +318,77 @@ def t_find_template_fallback():
         assert tmpl is not None
 
 
-def t_hy4_flash_free_metadata():
-    """Hy4 Flash Free 是 text+image、1,048,576、none/high，不能被 generic MiMo 模板带成 audio。"""
+def t_hy4_flash_metadata():
+    """Hy4 Flash 是 text+image、1,048,576、none/high，不能被 generic MiMo 模板带成 audio。"""
     j = md.load_models_json()
     models = j.get("models", [])
-    tmpl = md.find_template(models, "hy4-flash-free")
+    tmpl = md.find_template(models, "hy4-flash")
     assert tmpl and tmpl.get("slug") == "hy4-preview-go", tmpl and tmpl.get("slug")
-    assert md.INPUT_MODALITY_OVERRIDES["hy4-flash-free"] == ["text", "image"]
-    assert md.CONTEXT_OVERRIDES["hy4-flash-free"] == 1048576
+    assert md.INPUT_MODALITY_OVERRIDES["hy4-flash"] == ["text", "image"]
+    assert md.CONTEXT_OVERRIDES["hy4-flash"] == 1048576
     with tempfile.TemporaryDirectory() as td:
-        old_path = md.REASONING_OVERRIDES
+        old_cache_dir = md.CACHE_DIR
         override_path = pathlib.Path(td) / "reasoning_overrides.json"
-        override_path.write_text(json.dumps({"hy4-flash-free": ["none", "high"]}))
-        md.REASONING_OVERRIDES = override_path
+        override_path.write_text(json.dumps({"hy4-flash": ["none", "high"]}))
+        md.CACHE_DIR = pathlib.Path(td)
         try:
             entry = md.build_entry(
                 tmpl,
-                "hy4-flash-free",
+                "hy4-flash",
                 999,
                 modelsdev_map={
-                    "hy4-flash-free": (
+                    "hy4-flash": (
                         1000000,
                         ["high"],
                         {"input": ["text", "image", "audio"]},
-                        "Hy4 flash Free",
+                        "Hy4 flash",
                         "opencode-go",
                     )
                 },
                 is_zen=False,
             )
         finally:
-            md.REASONING_OVERRIDES = old_path
-    assert entry["slug"] == "hy4-flash-free-go", entry["slug"]
-    assert entry["display_name"] == "Hy4 Flash Free (Go)", entry["display_name"]
+            md.CACHE_DIR = old_cache_dir
+    assert entry["slug"] == "hy4-flash-go", entry["slug"]
+    assert entry["display_name"] == "Hy4 flash (Go)", entry["display_name"]
     assert entry["context_window"] == 1048576, entry["context_window"]
     assert entry["input_modalities"] == ["text", "image"], entry["input_modalities"]
     assert [x["effort"] for x in entry["supported_reasoning_levels"]] == ["none", "high"], entry
     assert entry["default_reasoning_level"] == "none", entry["default_reasoning_level"]
+
+
+def t_hy4_flash_free_renamed_in_catalog():
+    """The retired free slug is migrated in place, including old installations."""
+    models = [{
+        "slug": "hy4-flash-free-go",
+        "display_name": "Hy4 Flash Free (Go)",
+        "context_window": 1048576,
+    }]
+    renamed, removed = md.migrate_renamed_go_models(models)
+    assert renamed == [("hy4-flash-free-go", "hy4-flash-go")], renamed
+    assert removed == [], removed
+    assert models[0]["slug"] == "hy4-flash-go", models
+    assert models[0]["display_name"] == "Hy4 Flash (Go)", models
+
+
+def t_retired_free_and_paid_replacements_migrated():
+    """Promoted free models keep old threads working; dead free entries leave the picker."""
+    models = [
+        {"slug": "beam-free-go", "display_name": "Beam-Free (Go)"},
+        {"slug": "longcat-2.0-go", "display_name": "LongCat-2.0 (Go)"},
+        {"slug": "longcat-2.5-free-go", "display_name": "LongCat-2.5-Free (Go)"},
+        {"slug": "step-5-preview-go", "display_name": "Step-5-Preview (Go)"},
+        {"slug": "space-bunny-free-go", "display_name": "Space-Bunny-Free (Go)"},
+    ]
+    renamed, removed = md.migrate_renamed_go_models(models)
+    assert ("beam-free-go", "beam-contributor-go") in renamed, renamed
+    assert ("step-5-preview-go", "step-5-go") in renamed, renamed
+    assert "space-bunny-free-go" in removed, removed
+    slugs = {m["slug"] for m in models}
+    assert "beam-contributor-go" in slugs, slugs
+    assert "longcat-2.5-go" in slugs, slugs
+    assert "step-5-go" in slugs, slugs
+    assert "space-bunny-free-go" not in slugs, slugs
 
 
 # ---------- sync with temp HOME ----------
@@ -750,6 +810,15 @@ def t_display_name_gpt_prefix_safe():
     for rid, sfx in [("gpt-6-luna", "Go"), ("gpt-7-ultra", "Go"), ("gpt-9-turbo-free", "Zen")]:
         name = md._display_name_for(rid, sfx, None)
         assert not name.startswith("GPT-"), f"{rid} 还是 GPT- 开头：{name}"
+
+
+def t_display_name_tracks_official_for_space_models():
+    assert md._display_name_for("hy4-flash", "Go", "Hy4 flash") == "Hy4 flash (Go)"
+    assert md._display_name_for("hy4-flash", "Go", "Hy4 Flash Next") == "Hy4 Flash Next (Go)"
+    assert md._display_name_for("longcat-2.5", "Go", "LongCat-2.5") == "LongCat-2.5 (Go)"
+    assert md._display_name_for("beam-contributor", "Go", "Beam Contributor") == "Beam Contributor (Go)"
+    assert md._display_name_for("step-5", "Go", "Step 5") == "Step 5 (Go)"
+    assert md._display_name_for("iceman-contributor-free", "Go", "Iceman Contributor Free") == "Iceman Contributor Free (Go)"
 
 
 # ---------- 原子写并发（2026-11-21）----------

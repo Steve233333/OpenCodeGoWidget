@@ -45,6 +45,8 @@ GOLDEN = [
     ("qwen3.7-plus-go", "native-or-bridge", False),
     ("qwen3.6-plus-go", "native-or-bridge", False),
     ("hy4-preview-go", "native-or-bridge", False),
+    ("hy4-flash-go", "native-or-bridge", False),
+    ("hy4-flash-free-go", "native-or-bridge", False),
     ("hy3-go", "native-or-bridge", False),
     ("grok-4.6-go", "native-or-bridge", False),
     ("grok-4.7-go", "native", False),                    # 4.7 原生可用（唯一的 grok 覆盖）

@@ -7,7 +7,7 @@ import UIKit
 
 enum ModelPalette {
     // Go 套餐模型顺序：实时同步 https://opencode.ai/zen/go/v1/models
-    // 首屏直接读 App Group 缓存（ModelRegistry），无网回退到硬编码全量 30 项
+    // 首屏直接读 App Group 缓存（ModelRegistry），无网回退到当前 Console 全量快照
     static var ordered: [String] {
         ModelRegistry.cachedOrderedSync()
     }
@@ -56,28 +56,46 @@ enum ModelPalette {
         "deepseek-v4-flash": Color(red: 0.90, green: 0.90, blue: 0.68), // 淡黄
         "deepseek-v4-flash-vision-exp": Color(red: 0.92, green: 0.82, blue: 0.68), // 桃
         "deepseek-v4-pro": Color(red: 0.72, green: 0.68, blue: 0.88), // 薰衣草
+        "deepseek-v4.1-flash": Color(red: 0.86, green: 0.82, blue: 0.62),
+        "gemini-4-argon": Color(red: 0.62, green: 0.78, blue: 0.94),
         "glm-5": Color(red: 0.98, green: 0.68, blue: 0.68), // 浅粉
         "glm-5.1": Color(red: 0.95, green: 0.65, blue: 0.65),
         "glm-5.2": Color(red: 0.92, green: 0.62, blue: 0.62),
         "glm-5.3": Color(red: 0.88, green: 0.60, blue: 0.58),
+        "glm-5.3-flash": Color(red: 0.96, green: 0.74, blue: 0.62),
         "gpt-5.6-luna": Color(red: 0.68, green: 0.80, blue: 0.92), // 淡蓝
+        "gpt-6-luna": Color(red: 0.58, green: 0.72, blue: 0.90),
         "grok-4.5": Color(red: 0.85, green: 0.78, blue: 0.62), // 米褐
+        "grok-4.7": Color(red: 0.78, green: 0.72, blue: 0.58),
         "hy3": Color(red: 0.88, green: 0.88, blue: 0.62),
+        "hy4": Color(red: 0.74, green: 0.88, blue: 0.56),
+        "hy4-preview": Color(red: 0.82, green: 0.90, blue: 0.52),
+        "hy4-flash": Color(red: 0.68, green: 0.92, blue: 0.58),
+        "beam-contributor": Color(red: 0.96, green: 0.78, blue: 0.48),
+        "iceman-contributor-free": Color(red: 0.60, green: 0.84, blue: 0.96),
+        "step-5": Color(red: 0.82, green: 0.72, blue: 0.94),
+        "qwen4-max": Color(red: 0.52, green: 0.64, blue: 0.90),
         "hy3-preview": Color(red: 0.92, green: 0.88, blue: 0.50), // Hy 预览 黄
         "kimi-k2.5": Color(red: 0.70, green: 0.90, blue: 0.75),
         "kimi-k2.6": Color(red: 0.68, green: 0.92, blue: 0.80), // 薄荷
         "kimi-k2.7-code": Color(red: 0.72, green: 0.68, blue: 0.92), // 紫
         "kimi-k3": Color(red: 0.60, green: 0.72, blue: 0.95), // K3 深蓝
+        "kimi-k3.1-pro": Color(red: 0.52, green: 0.66, blue: 0.92),
         "crouton-alpha-free": Color(red: 0.96, green: 0.72, blue: 0.46), // 焦糖橙
         "longcat-2.5-free": Color(red: 0.38, green: 0.82, blue: 0.70), // 青绿
+        "longcat-2.5": Color(red: 0.38, green: 0.82, blue: 0.70),
         "longcat-2.5-preview-free": Color(red: 0.52, green: 0.82, blue: 0.70), // 兼容旧 ID
         "mimo-v2.5": Color(red: 0.62, green: 0.88, blue: 0.82), // 青绿
         "mimo-v2.5-pro": Color(red: 0.72, green: 0.78, blue: 0.92),
+        "mimo-v2.6-flash": Color(red: 0.56, green: 0.86, blue: 0.78),
+        "mimo-v2.6-pro": Color(red: 0.62, green: 0.80, blue: 0.92),
         "mimo-v2-pro": Color(red: 0.58, green: 0.80, blue: 0.88),
         "mimo-v2-omni": Color(red: 0.66, green: 0.84, blue: 0.90),
         "minimax-m2.5": Color(red: 0.80, green: 0.70, blue: 0.90),
         "minimax-m2.7": Color(red: 0.78, green: 0.72, blue: 0.92),
         "minimax-m3": Color(red: 0.92, green: 0.72, blue: 0.82),
+        "minimax-m3.1-flash": Color(red: 0.86, green: 0.66, blue: 0.90),
+        "claude-haiku-5-5": Color(red: 0.94, green: 0.74, blue: 0.64),
         "muse-spark-1.2-contributor": Color(red: 0.72, green: 0.92, blue: 0.72), // 截图中最高的淡绿
         "muse-spark-1.3-contributor": Color(red: 0.62, green: 0.88, blue: 0.70), // 1.3 略深一档，与 1.2 区分
         "qwen3.5-plus": Color(red: 0.75, green: 0.80, blue: 0.95),
@@ -85,6 +103,7 @@ enum ModelPalette {
         "qwen3.7-plus": Color(red: 0.65, green: 0.76, blue: 0.92),
         "qwen3.7-max": Color(red: 0.60, green: 0.70, blue: 0.90),
         "qwen3.8-max": Color(red: 0.55, green: 0.68, blue: 0.88),
+        "qwen3.8-flash": Color(red: 0.64, green: 0.82, blue: 0.92),
         "union-alpha": Color(red: 0.45, green: 0.85, blue: 0.45), // 限时免费 亮绿（2026-09 起由 Union 接手）
         // 历史用量专用：ox-alpha-free 2026-08-28 已从 Go 下架，留着是为了 8-9 月旧柱子颜色不跳变
         "ox-alpha-free": Color(red: 0.62, green: 0.80, blue: 0.62), // 褪色绿

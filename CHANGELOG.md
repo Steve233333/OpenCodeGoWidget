@@ -2,6 +2,29 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.97 — 修复免费模型转付费后仍显示旧 ID
+
+**现象**：`Hy4 Flash Free (Go)`、`LongCat-2.5-Free (Go)` 等条目仍出现在
+Codex 与小组件里，但官网已将其改成付费 ID，旧名字请求必然失败。
+
+**根因**：模型发现仍在优先解析旧的文档表；官网 Console 已切到双套餐
+`tr[data-model]` 表。旧的 `-free` slug 在 12 小时保护期内继续留在目录，
+没有跟随上游改名。
+
+**修法**：
+
+- 模型发现改为优先读取 `https://opencode.ai/console/go` 的稳定
+  `data-model` 字段，本次实测得到当前 29 个 Go 模型；
+- 自动迁移 `Hy4 Flash Free → Hy4 Flash`、`LongCat-2.5-Free → LongCat-2.5`、
+  `LongCat-2.0 → LongCat-2.5`、`Beam-Free → Beam Contributor`、
+  `Step-5-Preview → Step 5`，旧会话请求继续可用；
+- `Crouton Alpha Free`、`Space-Bunny Free` 等已无替代品的历史免费项直接移除；
+- 小组件模型、配额和颜色兜底整表刷新到 2026-12-02 Console 快照；
+- 当前免费项只剩 `Beam Contributor`（限区）和 `Iceman Contributor Free`。
+  实测 Iceman 返回 200；Beam 在当前中国大陆出口返回 `RegionError`，不是模型 ID 写错。
+
+版本 **1.1.11.97**。
+
 ### v1.1.11.96 — 补齐 API Key 副本 fork 的第二条配置路径
 
 **现象**：1.1.11.95 已经替换了 `usePermissionSelection` 的

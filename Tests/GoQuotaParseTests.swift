@@ -44,12 +44,13 @@ let consoleFixtureHTML = """
 \(paidRow("hy4-preview", "Hy4 preview", goRequests: 1_350, plusRequests: 5_410, goUSD: 30, plusUSD: 120))
 \(paidRow("minimax-m3", "MiniMax-M3", goRequests: 3_210, plusRequests: 9_620, goUSD: 60, plusUSD: 180))
 \(paidRow("glm-5.3-flash", "GLM-5.3-Flash", goRequests: 6_320, plusRequests: 18_900, goUSD: 60, plusUSD: 180))
-\(paidRow("glm-5.3", "GLM-5.3", goRequests: 6_600, plusRequests: 13_200, goUSD: 500, plusUSD: 1_000))
-\(paidRow("longcat-2.0", "LongCat-2.0", goRequests: 11_400, plusRequests: 45_700, goUSD: 60, plusUSD: 240))
+\(paidRow("glm-5.3", "GLM-5.3", goRequests: 2_640, plusRequests: 5_280, goUSD: 200, plusUSD: 400))
+\(paidRow("longcat-2.5", "LongCat-2.5", goRequests: 11_400, plusRequests: 45_700, goUSD: 60, plusUSD: 240))
 \(paidRow("deepseek-v4.1-flash", "DeepSeek V4.1 Flash 1017", goRequests: 43_300, plusRequests: 86_700, goUSD: 100, plusUSD: 200))
 \(paidRow("muse-spark-1.3-contributor", "Muse Spark 1.3 Contributor", goRequests: 45_300, plusRequests: 90_600, goUSD: 60, plusUSD: 120, note: "Limited regions"))
-<tr data-model="hy4-flash-free">
-  <th><span data-layer="model-name" title="Hy4 flash Free">Hy4 flash Free</span><span data-layer="model-note">Limited time</span></th>
+\(paidRow("hy4-flash", "Hy4 flash", goRequests: 60_700, plusRequests: 121_000, goUSD: 100, plusUSD: 200, note: "New"))
+<tr data-model="iceman-contributor-free">
+  <th><span data-layer="model-name" title="Iceman Contributor Free">Iceman Contributor Free</span><span data-layer="model-note">Limited time</span></th>
   <td data-allowance-type="requests">
     <span data-plan="go"><span data-layer="current-value">∞</span></span>
     <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
@@ -80,16 +81,16 @@ func testFixture() {
         check(false, "fixture 应解析成功")
         return
     }
-    check(rows.count == 11, "行数 = 11（实际 \(rows.count)）")
+    check(rows.count == 12, "行数 = 12（实际 \(rows.count)）")
 
     guard let glm = rows.first(where: { $0.slug == "glm-5.3" }) else {
         check(false, "GLM-5.3 必须在结果里")
         return
     }
-    check(glm.requests5h(for: .go) == 6_600, "GLM-5.3 Go 估算请求 = 6,600")
-    check(glm.requests5h(for: .goPlus) == 13_200, "GLM-5.3 Plus 估算请求 = 13,200")
-    check(glm.monthlyUSD(for: .go) == 500, "GLM-5.3 Go 月额度 = $500")
-    check(glm.monthlyUSD(for: .goPlus) == 1_000, "GLM-5.3 Plus 月额度 = $1,000")
+    check(glm.requests5h(for: .go) == 2_640, "GLM-5.3 Go 估算请求 = 2,640")
+    check(glm.requests5h(for: .goPlus) == 5_280, "GLM-5.3 Plus 估算请求 = 5,280")
+    check(glm.monthlyUSD(for: .go) == 200, "GLM-5.3 Go 月额度 = $200")
+    check(glm.monthlyUSD(for: .goPlus) == 400, "GLM-5.3 Plus 月额度 = $400")
 
     let flash = rows.first(where: { $0.slug == "glm-5.3-flash" })
     check(flash?.monthlyUSD(for: .go) == 60, "GLM-5.3-Flash 保持自己的 $60，不跟随 GLM-5.3")
@@ -99,9 +100,12 @@ func testFixture() {
         "Limited regions 显示为「限区」"
     )
 
-    let free = rows.first(where: { $0.slug == "hy4-flash-free" })
+    let free = rows.first(where: { $0.slug == "iceman-contributor-free" })
     check(free?.isUnlimited == true, "∞ 行识别为限时免费")
     check(free?.badge == "限免", "Limited time 显示为「限免」")
+    let hy4Flash = rows.first(where: { $0.slug == "hy4-flash" })
+    check(hy4Flash?.monthlyUSD(for: .go) == 100, "Hy4 flash 已转为付费 Go $100")
+    check(hy4Flash?.monthlyUSD(for: .goPlus) == 200, "Hy4 flash 已转为付费 Plus $200")
     check(rows.first?.slug == "kimi-k3", "按 Go 5h 请求数升序")
     check(!rows.contains(where: { $0.displayName.contains("$") }), "美元列不会混进模型名")
 }
@@ -148,15 +152,16 @@ func testLive() {
         check(false, "抓取或解析失败（网络问题不算解析 bug）")
         return
     }
-    check(rows.count >= 30, "真实页面模型数 ≥ 30（实际 \(rows.count)）")
+    check(rows.count >= 29, "真实页面模型数 ≥ 29（实际 \(rows.count)）")
     check(
-        rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .go) == 500,
-        "真实页面 GLM-5.3 Go = $500"
+        rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .go) == 200,
+        "真实页面 GLM-5.3 Go = $200"
     )
     check(
-        rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .goPlus) == 1_000,
-        "真实页面 GLM-5.3 Plus = $1,000"
+        rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .goPlus) == 400,
+        "真实页面 GLM-5.3 Plus = $400"
     )
+    check(rows.first(where: { $0.slug == "hy4-flash" })?.isUnlimited == false, "Hy4 flash 在真实页面为付费")
 }
 
 @main

@@ -161,7 +161,20 @@ def t_go_alias_correctness():
     assert p["model"] == "x-preview-f-free", p
     p = {"model": "longcat-2.5-preview-free-go"}
     vp._rewrite_go_model(p)
-    assert p["model"] == "longcat-2.5-free", p
+    assert p["model"] == "longcat-2.5", p
+    p = {"model": "hy4-flash-free-go"}
+    vp._rewrite_go_model(p)
+    assert p["model"] == "hy4-flash", p
+    for old, new in (
+        ("beam-free-go", "beam-contributor"),
+        ("longcat-2.0-go", "longcat-2.5"),
+        ("longcat-2.5-free-go", "longcat-2.5"),
+        ("step-5-preview-go", "step-5"),
+        ("gemini-4-argon-contributor-go", "gemini-4-argon"),
+    ):
+        p = {"model": old}
+        vp._rewrite_go_model(p)
+        assert p["model"] == new, (old, p)
 
 # ---------- 4. _parse_chat_stream_chunks 鲁莽 ----------
 
