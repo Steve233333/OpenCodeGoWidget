@@ -673,6 +673,30 @@ def t_web_search_history_chat_bridge():
     out2 = vp._responses_request_to_chat(req2)
     assert [t["function"]["name"] for t in out2["tools"]].count("web_search") == 1
 
+
+def t_beam_agent_message_and_tool_history_chat_bridge():
+    """Beam's native converter rejects empty assistant content in tool history.
+    The chat bridge must preserve a child task and use null assistant content."""
+    req = {
+        "model": "beam-contributor-go",
+        "input": [
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "rules"}]},
+            {"type": "agent_message", "content": [{"type": "input_text", "text": "run the queue"}]},
+            {"type": "reasoning", "summary": []},
+            {"type": "function_call", "call_id": "call_1", "name": "exec_command", "arguments": '{"cmd":"pwd"}'},
+            {"type": "function_call_output", "call_id": "call_1", "output": "/tmp"},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "continue"}]},
+        ],
+    }
+    msgs = vp._responses_request_to_chat(req)["messages"]
+    assert msgs[0] == {"role": "system", "content": "rules"}, msgs
+    assert msgs[1] == {"role": "user", "content": "run the queue"}, msgs
+    assert msgs[2]["role"] == "assistant" and msgs[2]["content"] is None, msgs
+    assert msgs[2]["tool_calls"][0]["id"] == "call_1", msgs
+    assert msgs[3]["role"] == "tool" and msgs[3]["content"] == "/tmp", msgs
+    assert msgs[4] == {"role": "user", "content": "continue"}, msgs
+
+
 def t_web_search_history_chat_consecutive():
     # 连续两条搜索 → 一条 assistant 带 2 个 tool_calls + 紧随两条 tool 结果
     items = [

@@ -57,6 +57,9 @@ MODEL_FAMILIES: dict[str, ModelPolicy] = {
     "crouton-alpha": ModelPolicy(route=ROUTE_NATIVE, stall_guard=True),
     # chat 适配家族：先试原生，坏了走桥（并且记住这个模型坏了，按指数退避）
     "mimo": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),
+    # Beam's native /responses converter rejects tool history with an empty
+    # assistant content. Its documented API is chat-completions.
+    "beam": ModelPolicy(route=ROUTE_BRIDGE),
     "glm": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),
     "kimi": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),
     "qwen": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),

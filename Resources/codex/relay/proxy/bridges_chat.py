@@ -111,8 +111,14 @@ def _translate_history(items):
             stats["web_search_replayed"] += 1
             continue
         flush_results()
-        if itype == "message":
+        if itype in ("message", "agent_message", "assistant_message"):
             role = item.get("role") or "user"
+            if itype == "agent_message":
+                # Collaboration tasks arrive as agent_message with no role in
+                # the persisted transcript. For the child they are user input.
+                role = "user"
+            elif itype == "assistant_message":
+                role = "assistant"
             if role == "developer":
                 role = "system"
             messages.append({"role": role, "content": _content_parts_to_chat(item.get("content"))})

@@ -2,6 +2,25 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.99 — 修复 Beam Contributor 工具历史 400
+
+**现象**：Beam Contributor 执行完命令后继续对话时报：
+`Invalid value for 'messages[7].content' ...`
+
+**根因**：Beam 的原生 `/responses` 转换器会把
+`function_call + function_call_output` 历史转成 `assistant.content=[]`，
+而它自己的校验器只接受字符串、非空数组或 assistant 的 `null`。
+
+**修法**：
+
+- Beam 家族改走官方推荐的 `/chat/completions` 桥；
+- 桥接历史把 tool-call assistant 明确写成 `content:null + tool_calls`；
+- 子智能体的 `agent_message` 不再被当作未知条目丢弃，会转成用户任务输入。
+
+实测带 `agent_message`、函数调用和函数输出的同形历史从 400 变为 200。
+
+版本 **1.1.11.99**。
+
 ### v1.1.11.98 — 修复 Beam Contributor 只接受 medium verbosity
 
 **现象**：在 Codex 里选择 `Beam Contributor (Go)` 后，任何消息都会报：
