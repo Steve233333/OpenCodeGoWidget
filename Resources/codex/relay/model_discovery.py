@@ -157,6 +157,16 @@ INPUT_MODALITY_OVERRIDES = {
     "step-5": ["text", "image"],
 }
 
+# models.json fields that upstream owns and cannot be inferred from models.dev.
+# Beam Contributor rejects every text.verbosity except medium; hiding the
+# control and forcing the default avoids creating a permanently failing chat.
+MODEL_FIELD_OVERRIDES = {
+    "beam-contributor": {
+        "support_verbosity": False,
+        "default_verbosity": "medium",
+    },
+}
+
 # Codex models.json schema 的 input_modalities 只认这三个（2026-09-05 副本卡 logo 实锤：
 # models.dev 的 video/pdf 裸抄进 19 个模型 -> serde unknown variant -> config/read 全拒 -> 永远卡 splash）
 ALLOWED_INPUT_MODALITIES = ("text", "image", "audio")
@@ -1029,6 +1039,8 @@ def build_entry(template, remote_id, priority, upstream_map=None, modelsdev_map=
         lookup = "big-pickle"
     md = modelsdev_map.get(remote_id) or modelsdev_map.get(lookup)
     e["slug"] = slug
+    for field, value in MODEL_FIELD_OVERRIDES.get(remote_id, {}).items():
+        e[field] = value
     # 官方 name 只在按真 id 命中时采信（避免拿非 free 条目的名字去命名 free 模型）
     e["display_name"] = _display_name_for(remote_id, suffix, (md[3] if (md and len(md) > 3 and remote_id in modelsdev_map) else None))
     e["description"] = _describe_entry(e)   # 2026-10-14：改中文一行（旧的英文样板见 _describe_entry 注释）
@@ -1225,6 +1237,12 @@ def sync(force=False, dry_run=False):
             slug = m.get("slug", "")
             bare = slug[:-3] if slug.endswith("-go") else (slug[:-4] if slug.endswith("-zen") else slug)
             lookup = bare[:-5] if bare.endswith("-free") else bare
+            field_override = MODEL_FIELD_OVERRIDES.get(bare) or MODEL_FIELD_OVERRIDES.get(lookup)
+            if field_override:
+                for field, value in field_override.items():
+                    if m.get(field) != value:
+                        m[field] = value
+                        updated += 1
             md = modelsdev_map.get(bare) or modelsdev_map.get(lookup)
             up = None
             for key in (slug, bare, lookup, bare + "-go", lookup + "-go"):

@@ -176,6 +176,21 @@ def t_go_alias_correctness():
         vp._rewrite_go_model(p)
         assert p["model"] == new, (old, p)
 
+
+def t_beam_verbosity_clamped_to_medium():
+    p = {"model": "beam-contributor", "text": {"verbosity": "low", "format": {"type": "text"}}}
+    assert vp._normalize_verbosity_for_model(p) is True
+    assert p["text"]["verbosity"] == "medium", p
+    assert p["text"]["format"] == {"type": "text"}, p
+    p = {"model": "beam-contributor", "text": {"verbosity": "medium"}}
+    assert vp._normalize_verbosity_for_model(p) is False, p
+    p = {"model": "glm-5.3", "text": {"verbosity": "low"}}
+    assert vp._normalize_verbosity_for_model(p) is False, p
+    assert p["text"]["verbosity"] == "low", p
+    p = {"model": "beam-contributor", "text": {"verbosity": "high"}, "verbosity": "low"}
+    assert vp._normalize_verbosity_for_model(p) is True
+    assert p["text"]["verbosity"] == "medium" and p["verbosity"] == "medium", p
+
 # ---------- 4. _parse_chat_stream_chunks 鲁莽 ----------
 
 def t_parse_stream_malformed():

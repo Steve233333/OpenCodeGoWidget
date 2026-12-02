@@ -371,6 +371,18 @@ def t_hy4_flash_free_renamed_in_catalog():
     assert models[0]["display_name"] == "Hy4 Flash (Go)", models
 
 
+def t_beam_contributor_verbosity_metadata():
+    """Beam only accepts verbosity=medium; hide the picker and force the default."""
+    template = md.find_template(md.load_models_json().get("models", []), "beam-contributor")
+    entry = md.build_entry(template, "beam-contributor", 999, modelsdev_map={}, is_zen=False)
+    assert entry["support_verbosity"] is False, entry
+    assert entry["default_verbosity"] == "medium", entry
+    assert md.MODEL_FIELD_OVERRIDES["beam-contributor"] == {
+        "support_verbosity": False,
+        "default_verbosity": "medium",
+    }
+
+
 def t_retired_free_and_paid_replacements_migrated():
     """Promoted free models keep old threads working; dead free entries leave the picker."""
     models = [

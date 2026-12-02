@@ -187,6 +187,34 @@ def _rewrite_go_model(parsed):
     return True
 
 
+_FORCED_VERBOSITY = {
+    # Beam Contributor currently rejects every value except medium at the
+    # upstream validator. Clamp here as well as in models.json so already-open
+    # conversations cannot keep sending their old "low" setting.
+    "beam-contributor": "medium",
+}
+
+
+def _normalize_verbosity_for_model(parsed):
+    if not isinstance(parsed, dict):
+        return False
+    model = parsed.get("model")
+    target = _FORCED_VERBOSITY.get(model) if isinstance(model, str) else None
+    if not target:
+        return False
+    changed = False
+    text = parsed.get("text")
+    if isinstance(text, dict) and text.get("verbosity") != target:
+        text["verbosity"] = target
+        changed = True
+    if "verbosity" in parsed and parsed.get("verbosity") != target:
+        parsed["verbosity"] = target
+        changed = True
+    if changed:
+        _log(f"[relay] verbosity clamped for {model} -> {target}")
+    return changed
+
+
 class RequestPipelineMixin:
     """Proxy 的请求管线（作为 mixin 与 Proxy 组合；方法依赖 Proxy 上的网络/工具方法）。"""
 
@@ -203,6 +231,7 @@ class RequestPipelineMixin:
             go_changed = _rewrite_go_model(parsed)
             tools_changed = _rewrite_apply_patch_tool(parsed)
             model = parsed.get("model") if isinstance(parsed, dict) else None
+            verbosity_changed = _normalize_verbosity_for_model(parsed)
             synth_changed = (zen_changed or go_changed) and _inject_synthetic_web_search(parsed, model, go_changed)
             # Proactive sidecar: for non-search models that now have synthetic web_search, if user asks to search, pre-fetch
             proactive_changed = False
@@ -285,7 +314,7 @@ class RequestPipelineMixin:
                     if clamped != eff:
                         parsed["reasoning"]["effort"] = clamped
                         reasoning_changed = True
-            if (model_changed or zen_changed or go_changed or tools_changed
+            if (model_changed or zen_changed or go_changed or tools_changed or verbosity_changed
                     or synth_changed or proactive_changed or wsc_changed or ac_changed
                     or fca_changed or id_changed or reasoning_history_changed
                     or id_prefix_changed or req_changed or reasoning_changed

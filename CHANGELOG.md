@@ -2,6 +2,26 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.98 — 修复 Beam Contributor 只接受 medium verbosity
+
+**现象**：在 Codex 里选择 `Beam Contributor (Go)` 后，任何消息都会报：
+`Unsupported value: 'verbosity' only supports medium with this model.`
+
+**根因**：该模型从 `Beam-Free` 迁移时沿用了旧模板的
+`default_verbosity=low` 和 `support_verbosity=true`。上游只接受
+`text.verbosity=medium`，Low/High 都会在生成前被拒绝。
+
+**修法**：
+
+- `models.json` 中隐藏 Beam 的 verbosity 控件并把默认值改为 `medium`；
+- 模型发现每轮会纠正旧机器上的这两个字段；
+- 代理层增加按模型的 verbosity 强制归一化，已打开的旧会话即使缓存了
+  `low`，出站请求也会改成 `medium`，无需删除会话。
+
+实测 `low` 原样发送返回 400；归一成 `medium` 后返回 200，模型正文正常。
+
+版本 **1.1.11.98**。
+
 ### v1.1.11.97 — 修复免费模型转付费后仍显示旧 ID
 
 **现象**：`Hy4 Flash Free (Go)`、`LongCat-2.5-Free (Go)` 等条目仍出现在

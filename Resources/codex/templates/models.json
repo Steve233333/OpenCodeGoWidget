@@ -2890,8 +2890,8 @@
     {
       "slug": "beam-contributor-go",
       "prefer_websockets": false,
-      "support_verbosity": true,
-      "default_verbosity": "low",
+      "support_verbosity": false,
+      "default_verbosity": "medium",
       "apply_patch_tool_type": "freeform",
       "input_modalities": [
         "text"
