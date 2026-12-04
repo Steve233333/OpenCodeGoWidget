@@ -60,6 +60,9 @@ MODEL_FAMILIES: dict[str, ModelPolicy] = {
     # Beam's native /responses converter rejects tool history with an empty
     # assistant content. Its documented API is chat-completions.
     "beam": ModelPolicy(route=ROUTE_BRIDGE),
+    # Iceman has the same strict Responses-history validator; keep tool calls
+    # on the chat bridge where assistant content is explicitly null.
+    "iceman": ModelPolicy(route=ROUTE_BRIDGE),
     "glm": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),
     "kimi": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),
     "qwen": ModelPolicy(route=ROUTE_NATIVE_OR_BRIDGE),

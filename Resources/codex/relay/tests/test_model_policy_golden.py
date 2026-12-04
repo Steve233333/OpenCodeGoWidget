@@ -48,6 +48,7 @@ GOLDEN = [
     ("hy4-flash-go", "native-or-bridge", False),
     ("hy4-flash-free-go", "native-or-bridge", False),
     ("beam-contributor-go", "bridge", False),
+    ("iceman-contributor-free-go", "bridge", False),
     ("hy3-go", "native-or-bridge", False),
     ("grok-4.6-go", "native-or-bridge", False),
     ("grok-4.7-go", "native", False),                    # 4.7 原生可用（唯一的 grok 覆盖）

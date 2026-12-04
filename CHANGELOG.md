@@ -2,6 +2,21 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.101 — 修复 Iceman 工具历史 422
+
+**现象**：Iceman Contributor Free 首条消息正常，但使用浏览器或命令工具后，
+继续对话稳定报 `messages[n].content` 422。
+
+**根因**：与 Beam 相同，Iceman 的原生 Responses 转换器把工具调用历史生成成
+空的 assistant content，随后被严格的请求校验器拒绝。
+
+**修法**：Iceman 家族固定走 `chat-completions` 桥，工具调用使用
+`content:null + tool_calls`，同时保留子智能体消息和工具输出。
+
+实测同样的 `function_call + function_call_output` 历史从 422 变为 200。
+
+版本 **1.1.11.101**。
+
 ### v1.1.11.100 — 标题生成不再偷用 Kimi K3 额度
 
 **现象**：当前会话选择 DeepSeek，但新建会话时会额外消耗 Kimi K3 额度。
