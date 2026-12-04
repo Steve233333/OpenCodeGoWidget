@@ -515,6 +515,44 @@ def t_catalog_reappearing_model_clears_grace():
         finally:
             _restore_catalog_env(saved)
 
+
+def t_configured_default_model_moves_first():
+    """Codex thread-title generation uses model/list isDefault, which is the
+    first/lowest-priority catalog entry. Pin the configured main model first."""
+    with tempfile.TemporaryDirectory() as td:
+        saved = _setup_catalog_env(
+            td,
+            [_catalog_model("kimi-k3-go"), _catalog_model("deepseek-v4.1-flash-go")],
+            ["kimi-k3", "deepseek-v4.1-flash"],
+            live=True,
+        )
+        try:
+            (md.CODEX_HOME / "config.toml").write_text(
+                'model = "deepseek-v4.1-flash-go"\nmodel_reasoning_effort = "max"\n'
+            )
+            assert md.load_configured_default_model() == "deepseek-v4.1-flash-go"
+            md.sync(force=True)
+            out = json.loads(md.MODELS_JSON.read_text())["models"]
+            assert out[0]["slug"] == "deepseek-v4.1-flash-go", out
+            assert out[0]["priority"] == 1, out
+            assert out[1]["slug"] == "kimi-k3-go", out
+            assert out[1]["priority"] == 2, out
+        finally:
+            _restore_catalog_env(saved)
+
+
+def t_configured_default_ignores_section_models():
+    with tempfile.TemporaryDirectory() as td:
+        saved = _setup_catalog_env(td, [], [], live=True)
+        try:
+            (md.CODEX_HOME / "config.toml").write_text(
+                '[desktop]\nmodel = "not-a-top-level-default"\n'
+            )
+            assert md.load_configured_default_model() is None
+        finally:
+            _restore_catalog_env(saved)
+
+
 def t_sync_with_fake_quota():
     # use temp dir as HOME to not touch real models.json
     with tempfile.TemporaryDirectory() as td:

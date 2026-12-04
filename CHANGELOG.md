@@ -2,6 +2,27 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.100 — 标题生成不再偷用 Kimi K3 额度
+
+**现象**：当前会话选择 DeepSeek，但新建会话时会额外消耗 Kimi K3 额度。
+
+**根因**：Codex 的隐藏 `feature=thread_title` 请求不读取当前会话模型，
+而是使用 `model/list` 中 `isDefault=true` 的模型。Console 排序让
+`kimi-k3-go` 成为目录第一项，于是每次自动生成标题都调用 Kimi K3。
+12 月 2–4 日实测 7 次标题请求全部命中 Kimi，共约 98,771 tokens。
+
+**修法**：
+
+- 模型发现读取 `config.toml` 顶层 `model`，把它固定为目录第 1 优先级；
+- 每次 6 小时同步后都重新钉住，官网模型排名变化也不会改变默认标题模型；
+- 新装模板也默认把 DeepSeek V4.1 Flash 1017 放在第 0 优先级。
+
+验证：刷新后 `model/list` 返回
+`deepseek-v4.1-flash-go isDefault=true`、`kimi-k3-go isDefault=false`。
+手动选择 Kimi 仍然正常。
+
+版本 **1.1.11.100**。
+
 ### v1.1.11.99 — 修复 Beam Contributor 工具历史 400
 
 **现象**：Beam Contributor 执行完命令后继续对话时报：

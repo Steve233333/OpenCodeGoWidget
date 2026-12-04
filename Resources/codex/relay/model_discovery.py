@@ -499,6 +499,19 @@ def _catalog_baseline_path():
     # Derive this from CACHE_DIR so isolated tests never touch the real baseline.
     return CACHE_DIR / CATALOG_BASELINE_NAME
 
+
+def load_configured_default_model():
+    """Return the top-level `model` from config.toml, before any [section]."""
+    cfg = CODEX_HOME / "config.toml"
+    try:
+        text = cfg.read_text()
+    except Exception:
+        return None
+    top_level = re.split(r"(?m)^\s*\[", text, maxsplit=1)[0]
+    m = re.search(r'(?m)^\s*model\s*=\s*["\']([^"\']+)["\']', top_level)
+    return m.group(1).strip() if m and m.group(1).strip() else None
+
+
 def _load_catalog_baseline():
     data = _read_json(_catalog_baseline_path(), {})
     models = data.get("models") if isinstance(data, dict) else None
@@ -1139,6 +1152,13 @@ def sync(force=False, dry_run=False):
     j = load_models_json()
     catalog_recovered = j.pop("_catalog_recovered", [])
     models = j.get("models", [])
+    configured_default = load_configured_default_model()
+    default_order_changed = bool(
+        configured_default
+        and models
+        and models[0].get("slug") != configured_default
+        and any(m.get("slug") == configured_default for m in models)
+    )
     renamed_models, removed_duplicates = migrate_renamed_go_models(models)
     if renamed_models:
         _log(f"catalog rename {renamed_models}")
@@ -1317,7 +1337,12 @@ def sync(force=False, dry_run=False):
 
     if not to_add and not pruned:
         # 即使无增删，也可能有上下文/档位更新或悬停提示归一化
-        changed_fields = (locals().get("updated", 0) or 0) + len(renamed_models) + len(removed_duplicates)
+        changed_fields = (
+            (locals().get("updated", 0) or 0)
+            + len(renamed_models)
+            + len(removed_duplicates)
+            + int(default_order_changed)
+        )
         if changed_fields == 0 and desc_norm == 0 and not catalog_recovered:
             _log("no new models to add and no prune")
             return 0
@@ -1349,6 +1374,15 @@ def sync(force=False, dry_run=False):
         bare=slug[:-3] if slug.endswith("-go") else slug
         return (quota_order.get(bare, 999), m.get("priority",999))
     j["models"].sort(key=prio_key)
+    if configured_default:
+        default_index = next(
+            (i for i, m in enumerate(j["models"]) if m.get("slug") == configured_default),
+            None,
+        )
+        if default_index is not None and default_index > 0:
+            default_entry = j["models"].pop(default_index)
+            j["models"].insert(0, default_entry)
+            _log(f"catalog default {configured_default} moved to first priority")
     # re-number priorities sequentially
     for i,m in enumerate(j["models"], start=1):
         m["priority"]=i
