@@ -10,16 +10,18 @@ enum ModelRegistry {
     static let cacheDateKey = "go_model_ids_date"
     static let ttl: TimeInterval = 24 * 3600
 
-    // 回退列表：2026-12-02 官方 Console 配额表快照，保证首装/断网时不会退回已下架模型。
+    // 回退列表：2026-12-06 官方 Console 配额表快照，保证首装/断网时不会退回已下架模型。
     // 顺序与 Console 的 Go 5h 配额顺序一致。
     static let fallbackOrdered: [String] = [
         "kimi-k3",
         "gemini-4-argon",
         "qwen3.8-max",
         "grok-4.7",
+        "glm-5.4",
         "step-5",
         "qwen4-max",
         "kimi-k3.1-pro",
+        "minimax-m4",
         "deepseek-v4-pro",
         "hy4-preview",
         "gpt-5.6-luna",
@@ -42,12 +44,13 @@ enum ModelRegistry {
         "hy4-flash",
         "beam-contributor",
         "iceman-contributor-free",
+        "subq-savant-1.4-free",
     ]
 
     /// 缓存里必须出现的模型，缺任何一个都视为过期（否则数量凑够也发现不了漏抓）
     static let requiredKeys: Set<String> = [
         "kimi-k3", "qwen3.8-max", "gpt-6-luna", "hy4-flash",
-        "longcat-2.5", "iceman-contributor-free",
+        "longcat-2.5", "iceman-contributor-free", "subq-savant-1.4-free",
     ]
 
     private static let logger = Logger(subsystem: "com.steve233.opencodego", category: "ModelRegistry")

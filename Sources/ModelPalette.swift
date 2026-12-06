@@ -63,6 +63,7 @@ enum ModelPalette {
         "glm-5.2": Color(red: 0.92, green: 0.62, blue: 0.62),
         "glm-5.3": Color(red: 0.88, green: 0.60, blue: 0.58),
         "glm-5.3-flash": Color(red: 0.96, green: 0.74, blue: 0.62),
+        "glm-5.4": Color(red: 0.84, green: 0.55, blue: 0.56),
         "gpt-5.6-luna": Color(red: 0.68, green: 0.80, blue: 0.92), // 淡蓝
         "gpt-6-luna": Color(red: 0.58, green: 0.72, blue: 0.90),
         "grok-4.5": Color(red: 0.85, green: 0.78, blue: 0.62), // 米褐
@@ -95,6 +96,8 @@ enum ModelPalette {
         "minimax-m2.7": Color(red: 0.78, green: 0.72, blue: 0.92),
         "minimax-m3": Color(red: 0.92, green: 0.72, blue: 0.82),
         "minimax-m3.1-flash": Color(red: 0.86, green: 0.66, blue: 0.90),
+        "minimax-m4": Color(red: 0.82, green: 0.60, blue: 0.88),
+        "subq-savant-1.4-free": Color(red: 0.55, green: 0.78, blue: 0.95),
         "claude-haiku-5-5": Color(red: 0.94, green: 0.74, blue: 0.64),
         "muse-spark-1.2-contributor": Color(red: 0.72, green: 0.92, blue: 0.72), // 截图中最高的淡绿
         "muse-spark-1.3-contributor": Color(red: 0.62, green: 0.88, blue: 0.70), // 1.3 略深一档，与 1.2 区分

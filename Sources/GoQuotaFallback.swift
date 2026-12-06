@@ -1,6 +1,6 @@
 import Foundation
 
-/// 2026-12-02 官方 Console 快照。联网后会整体替换，离线时至少不会退回旧请求表。
+/// 2026-12-06 官方 Console 快照。联网后会整体替换，离线时至少不会退回旧请求表。
 enum GoQuotaFallback {
     private static func quota(
         _ slug: String,
@@ -41,9 +41,11 @@ enum GoQuotaFallback {
         quota("gemini-4-argon", "Gemini 4 Argon", goRequests: 142, plusRequests: 566, goUSD: 15, plusUSD: 60),
         quota("qwen3.8-max", "Qwen3.8 Max", goRequests: 162, plusRequests: 647, goUSD: 15, plusUSD: 60),
         quota("grok-4.7", "Grok 4.7", goRequests: 169, plusRequests: 676, goUSD: 15, plusUSD: 60),
+        quota("glm-5.4", "GLM-5.4", goRequests: 198, plusRequests: 792, goUSD: 15, plusUSD: 60, note: "New"),
         quota("step-5", "Step 5", goRequests: 426, plusRequests: 1_700, goUSD: 15, plusUSD: 60),
         quota("qwen4-max", "Qwen4 Max", goRequests: 463, plusRequests: 1_850, goUSD: 15, plusUSD: 60),
         quota("kimi-k3.1-pro", "Kimi K3.1 Pro", goRequests: 588, plusRequests: 1_180, goUSD: 60, plusUSD: 120),
+        quota("minimax-m4", "MiniMax M4", goRequests: 790, plusRequests: 3_160, goUSD: 15, plusUSD: 60, note: "New"),
         quota("deepseek-v4-pro", "DeepSeek V4 Pro", goRequests: 1_040, plusRequests: 4_180, goUSD: 15, plusUSD: 60),
         quota("hy4-preview", "Hy4 preview", goRequests: 1_350, plusRequests: 5_410, goUSD: 30, plusUSD: 120),
         quota("gpt-5.6-luna", "GPT-5.6 Luna", goRequests: 2_050, plusRequests: 8_200, goUSD: 15, plusUSD: 60),
@@ -66,5 +68,6 @@ enum GoQuotaFallback {
         quota("hy4-flash", "Hy4 flash", goRequests: 60_700, plusRequests: 121_000, goUSD: 100, plusUSD: 200, note: "New"),
         free("beam-contributor", "Beam Contributor", note: "Limited regions · Limited time"),
         free("iceman-contributor-free", "Iceman Contributor Free", note: "Limited time"),
+        free("subq-savant-1.4-free", "SubQ Savant 1.4 Free", note: "Limited time"),
     ]
 }

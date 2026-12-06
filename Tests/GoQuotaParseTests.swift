@@ -40,6 +40,7 @@ let consoleFixtureHTML = """
 <table>
 \(paidRow("kimi-k3", "Kimi K3", goRequests: 98, plusRequests: 392, goUSD: 15, plusUSD: 60))
 \(paidRow("qwen3.8-max", "Qwen3.8 Max", goRequests: 162, plusRequests: 647, goUSD: 15, plusUSD: 60))
+\(paidRow("glm-5.4", "GLM-5.4", goRequests: 198, plusRequests: 792, goUSD: 15, plusUSD: 60, note: "New"))
 \(paidRow("glm-5.2", "GLM-5.2", goRequests: 792, plusRequests: 2_370, goUSD: 60, plusUSD: 180))
 \(paidRow("hy4-preview", "Hy4 preview", goRequests: 1_350, plusRequests: 5_410, goUSD: 30, plusUSD: 120))
 \(paidRow("minimax-m3", "MiniMax-M3", goRequests: 3_210, plusRequests: 9_620, goUSD: 60, plusUSD: 180))
@@ -49,8 +50,20 @@ let consoleFixtureHTML = """
 \(paidRow("deepseek-v4.1-flash", "DeepSeek V4.1 Flash 1017", goRequests: 43_300, plusRequests: 86_700, goUSD: 100, plusUSD: 200))
 \(paidRow("muse-spark-1.3-contributor", "Muse Spark 1.3 Contributor", goRequests: 45_300, plusRequests: 90_600, goUSD: 60, plusUSD: 120, note: "Limited regions"))
 \(paidRow("hy4-flash", "Hy4 flash", goRequests: 60_700, plusRequests: 121_000, goUSD: 100, plusUSD: 200, note: "New"))
+\(paidRow("minimax-m4", "MiniMax M4", goRequests: 790, plusRequests: 3_160, goUSD: 15, plusUSD: 60, note: "New"))
 <tr data-model="iceman-contributor-free">
   <th><span data-layer="model-name" title="Iceman Contributor Free">Iceman Contributor Free</span><span data-layer="model-note">Limited time</span></th>
+  <td data-allowance-type="requests">
+    <span data-plan="go"><span data-layer="current-value">∞</span></span>
+    <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
+  </td>
+  <td data-allowance-type="usage">
+    <span data-plan="go"><span data-layer="current-value">∞</span></span>
+    <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
+  </td>
+</tr>
+<tr data-model="subq-savant-1.4-free">
+  <th><span data-layer="model-name" title="SubQ Savant 1.4 Free">SubQ Savant 1.4 Free</span><span data-layer="model-note">Limited time</span></th>
   <td data-allowance-type="requests">
     <span data-plan="go"><span data-layer="current-value">∞</span></span>
     <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
@@ -81,7 +94,7 @@ func testFixture() {
         check(false, "fixture 应解析成功")
         return
     }
-    check(rows.count == 12, "行数 = 12（实际 \(rows.count)）")
+    check(rows.count == 15, "行数 = 15（实际 \(rows.count)）")
 
     guard let glm = rows.first(where: { $0.slug == "glm-5.3" }) else {
         check(false, "GLM-5.3 必须在结果里")
@@ -106,6 +119,9 @@ func testFixture() {
     let hy4Flash = rows.first(where: { $0.slug == "hy4-flash" })
     check(hy4Flash?.monthlyUSD(for: .go) == 100, "Hy4 flash 已转为付费 Go $100")
     check(hy4Flash?.monthlyUSD(for: .goPlus) == 200, "Hy4 flash 已转为付费 Plus $200")
+    let subq = rows.first(where: { $0.slug == "subq-savant-1.4-free" })
+    check(subq?.isUnlimited == true, "SubQ Savant 1.4 Free 识别为限时免费")
+    check(subq?.badge == "限免", "SubQ Savant 1.4 Free 显示「限免」")
     check(rows.first?.slug == "kimi-k3", "按 Go 5h 请求数升序")
     check(!rows.contains(where: { $0.displayName.contains("$") }), "美元列不会混进模型名")
 }
@@ -152,7 +168,7 @@ func testLive() {
         check(false, "抓取或解析失败（网络问题不算解析 bug）")
         return
     }
-    check(rows.count >= 29, "真实页面模型数 ≥ 29（实际 \(rows.count)）")
+    check(rows.count >= 32, "真实页面模型数 ≥ 32（实际 \(rows.count)）")
     check(
         rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .go) == 200,
         "真实页面 GLM-5.3 Go = $200"

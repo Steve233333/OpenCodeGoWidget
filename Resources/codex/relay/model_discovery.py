@@ -108,6 +108,7 @@ SPACE_DISPLAY_IDS = {
     "longcat-2.5",
     "step-5",
     "iceman-contributor-free",
+    "subq-savant-1.4-free",
 }
 SPACE_DISPLAY_FALLBACK = {
     "hy4-flash": "Hy4 Flash",
@@ -115,6 +116,7 @@ SPACE_DISPLAY_FALLBACK = {
     "longcat-2.5": "LongCat-2.5",
     "step-5": "Step 5",
     "iceman-contributor-free": "Iceman Contributor Free",
+    "subq-savant-1.4-free": "SubQ Savant 1.4 Free",
 }
 
 # 手工实测档位覆盖层（唯一权威手工来源；首次运行自动从 reasoning_registry.json 迁移）
@@ -142,6 +144,7 @@ CONTEXT_OVERRIDES = {
     "beam-contributor": 1048576,
     "longcat-2.5": 1000000,
     "step-5": 1000000,
+    "subq-savant-1.4-free": 4194304,
     # 2026-09-17 union-alpha：网关报错原文 "the maximum context length is 262144 tokens including
     # the completion"（超长输入实测，300k 词被拒）；models.dev 同为 262144 / output 131072，
     # max_tokens 上限实测 131072（"max_tokens exceeds maximum of 131072"）。钉住防止上游元数据漂移。
@@ -155,6 +158,13 @@ INPUT_MODALITY_OVERRIDES = {
     "beam-contributor": ["text"],
     "longcat-2.5": ["text", "image"],
     "step-5": ["text", "image"],
+    "subq-savant-1.4-free": ["text", "image"],
+}
+
+# The API default is not always the first displayable reasoning option.
+DEFAULT_REASONING_OVERRIDES = {
+    "minimax-m4": "max",
+    "subq-savant-1.4-free": "high",
 }
 
 # models.json fields that upstream owns and cannot be inferred from models.dev.
@@ -178,16 +188,16 @@ def _sanitize_modalities(mod):
     kept = [v for v in (mod.get("input") or []) if v in ALLOWED_INPUT_MODALITIES]
     return kept or None
 
-# Fallback 29 ids (2026-12-02 Console quota snapshot)
+# Fallback 32 ids (2026-12-06 Console quota snapshot)
 FALLBACK_IDS = [
-    "kimi-k3", "gemini-4-argon", "qwen3.8-max", "grok-4.7", "step-5",
-    "qwen4-max", "kimi-k3.1-pro", "deepseek-v4-pro", "hy4-preview",
-    "gpt-5.6-luna", "glm-5.3", "hy4", "minimax-m3", "mimo-v2.6-pro",
+    "kimi-k3", "gemini-4-argon", "qwen3.8-max", "grok-4.7", "glm-5.4",
+    "step-5", "qwen4-max", "kimi-k3.1-pro", "minimax-m4", "deepseek-v4-pro",
+    "hy4-preview", "gpt-5.6-luna", "glm-5.3", "hy4", "minimax-m3", "mimo-v2.6-pro",
     "claude-haiku-5-5", "minimax-m3.1-flash", "gpt-6-luna", "hy3",
     "qwen3.7-plus", "qwen3.8-flash", "glm-5.3-flash", "longcat-2.5",
     "mimo-v2.6-flash", "deepseek-v4.1-flash", "muse-spark-1.2-contributor",
     "muse-spark-1.3-contributor", "hy4-flash", "beam-contributor",
-    "iceman-contributor-free",
+    "iceman-contributor-free", "subq-savant-1.4-free",
 ]
 
 GO_ALIASES = {
@@ -943,6 +953,8 @@ def find_template(models, remote_id):
         return get("muse-spark-1.2-contributor-go") or models[0]
     if remote_id.startswith("mimo-"):
         return get("mimo-v2.5-go") or get("mimo-v2.5-pro-go") or models[0]
+    if remote_id.startswith("subq-"):
+        return get("subq-savant-1.4-free-go") or get("mimo-v2.5-go") or models[0]
     if remote_id.startswith("glm-"):
         return get("glm-5-go") or get("glm-5.3-go") or models[0]
     if remote_id.startswith("hy3"):
@@ -1102,7 +1114,11 @@ def build_entry(template, remote_id, priority, upstream_map=None, modelsdev_map=
         "ultra": "Maximum reasoning with automatic task delegation",
     }
     e["supported_reasoning_levels"] = [{"effort": lv, "description": descs.get(lv, lv)} for lv in levels]
-    e["default_reasoning_level"] = levels[0] if levels else "high"
+    e["default_reasoning_level"] = (
+        DEFAULT_REASONING_OVERRIDES.get(remote_id)
+        or DEFAULT_REASONING_OVERRIDES.get(lookup)
+        or (levels[0] if levels else "high")
+    )
     e["supported_in_api"] = True
     return e
 
@@ -1311,7 +1327,14 @@ def sync(force=False, dry_run=False):
                     _log(f"档位 {slug}: {[lv.get('effort') for lv in m.get('supported_reasoning_levels', [])]}"
                          f" -> {levels} (覆盖层纠回)")
                 m["supported_reasoning_levels"] = [{"effort": lv, "description": descs.get(lv, lv)} for lv in levels]
-                m["default_reasoning_level"] = levels[0] if levels else m.get("default_reasoning_level", "high")
+                updated += 1
+            wanted_default = (
+                DEFAULT_REASONING_OVERRIDES.get(bare)
+                or DEFAULT_REASONING_OVERRIDES.get(lookup)
+                or (levels[0] if levels else m.get("default_reasoning_level", "high"))
+            )
+            if wanted_default and m.get("default_reasoning_level") != wanted_default:
+                m["default_reasoning_level"] = wanted_default
                 updated += 1
         if updated:
             _log(f"auto context/reasoning updated {updated} fields (models.dev/registry)")

@@ -52,6 +52,7 @@ GOLDEN = [
     ("hy3-go", "native-or-bridge", False),
     ("grok-4.6-go", "native-or-bridge", False),
     ("grok-4.7-go", "native", False),                    # 4.7 原生可用（唯一的 grok 覆盖）
+    ("subq-savant-1.4-free-go", "native", False),
     ("muse-spark-1.3-contributor-go", "native", True),    # muse：原生 + 自带搜索 + 空转守卫 + 预算下限
     ("muse-spark-1.2-contributor-go", "native", True),
     ("crouton-alpha-free-go", "native", False),            # 原生 Responses + 空转守卫，无原生搜索

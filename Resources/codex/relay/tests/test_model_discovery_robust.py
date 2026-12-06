@@ -357,6 +357,46 @@ def t_hy4_flash_metadata():
     assert entry["default_reasoning_level"] == "none", entry["default_reasoning_level"]
 
 
+def t_subq_savant_metadata():
+    """SubQ is native Responses with 4M context, vision, and a non-first default."""
+    j = md.load_models_json()
+    models = j.get("models", [])
+    tmpl = md.find_template(models, "subq-savant-1.4-free")
+    assert tmpl and tmpl.get("slug") == "subq-savant-1.4-free-go", tmpl and tmpl.get("slug")
+    with tempfile.TemporaryDirectory() as td:
+        old_cache_dir = md.CACHE_DIR
+        cache = pathlib.Path(td)
+        (cache / "reasoning_overrides.json").write_text(
+            json.dumps({"subq-savant-1.4-free": ["low", "high", "max"]})
+        )
+        md.CACHE_DIR = cache
+        try:
+            entry = md.build_entry(
+                tmpl,
+                "subq-savant-1.4-free",
+                999,
+                modelsdev_map={
+                    "subq-savant-1.4-free": (
+                        4194304,
+                        ["low", "high", "max"],
+                        {"input": ["text", "image", "pdf"]},
+                        "SubQ Savant 1.4 Free",
+                        "opencode-go",
+                    )
+                },
+                is_zen=False,
+            )
+        finally:
+            md.CACHE_DIR = old_cache_dir
+    assert entry["slug"] == "subq-savant-1.4-free-go", entry
+    assert entry["display_name"] == "SubQ Savant 1.4 Free (Go)", entry["display_name"]
+    assert entry["context_window"] == 4194304, entry["context_window"]
+    assert entry["max_context_window"] == 4194304, entry["max_context_window"]
+    assert entry["input_modalities"] == ["text", "image"], entry["input_modalities"]
+    assert [x["effort"] for x in entry["supported_reasoning_levels"]] == ["low", "high", "max"], entry
+    assert entry["default_reasoning_level"] == "high", entry["default_reasoning_level"]
+
+
 def t_hy4_flash_free_renamed_in_catalog():
     """The retired free slug is migrated in place, including old installations."""
     models = [{
@@ -763,6 +803,49 @@ def t_sync_heals_stale_levels():
         reg = json.loads((cache / "reasoning_registry.json").read_text())
         assert reg["kimi-k3"] == ["low", "high"], reg.get("kimi-k3")
         assert reg["glm-5.3"] == ["low", "medium", "high"], reg.get("glm-5.3")
+
+
+def t_sync_heals_subq_default_and_metadata():
+    with tempfile.TemporaryDirectory() as td:
+        seed = _catalog_model("subq-savant-1.4-free-go")
+        seed.update({
+            "display_name": "SubQ Savant 1.4 Free (Go)",
+            "context_window": 99999,
+            "max_context_window": 99999,
+            "input_modalities": ["text"],
+            "supported_reasoning_levels": [
+                {"effort": "low", "description": "stale"},
+                {"effort": "high", "description": "stale"},
+                {"effort": "max", "description": "stale"},
+            ],
+            "default_reasoning_level": "low",
+        })
+        saved = _setup_catalog_env(td, [seed], ["subq-savant-1.4-free"], live=True)
+        models_path = md.MODELS_JSON
+        try:
+            md.REASONING_OVERRIDES.write_text(
+                json.dumps({"subq-savant-1.4-free": ["low", "high", "max"]})
+            )
+            md.fetch_modelsdev = lambda timeout=10: {
+                "subq-savant-1.4-free": (
+                    4194304,
+                    ["low", "high", "max"],
+                    {"input": ["text", "image", "pdf"]},
+                    "SubQ Savant 1.4 Free",
+                    "opencode-go",
+                )
+            }
+            md.sync(force=True)
+        finally:
+            _restore_catalog_env(saved)
+
+        out = {m["slug"]: m for m in json.loads(models_path.read_text())["models"]}
+        subq = out["subq-savant-1.4-free-go"]
+        assert subq["context_window"] == 4194304, subq
+        assert subq["max_context_window"] == 4194304, subq
+        assert subq["input_modalities"] == ["text", "image"], subq
+        assert [x["effort"] for x in subq["supported_reasoning_levels"]] == ["low", "high", "max"], subq
+        assert subq["default_reasoning_level"] == "high", subq
 
 
 # ---------- 悬停提示：存量条目也要归一化（2026-10-14）----------

@@ -41,6 +41,9 @@ required = {
     'minimax-m3.1-flash-free': ['low', 'medium', 'high', 'xhigh', 'max'],
     'hy4-flash': ['none', 'high'],
     'step-5': ['low', 'medium', 'high'],
+    'glm-5.4': ['low', 'high', 'max'],
+    'minimax-m4': ['low', 'medium', 'high', 'xhigh', 'max'],
+    'subq-savant-1.4-free': ['low', 'high', 'max'],
 }
 bad_required = [(name, levels, registry.get(name)) for name, levels in required.items()
                 if registry.get(name) != levels]

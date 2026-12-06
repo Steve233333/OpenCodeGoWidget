@@ -1,4 +1,21 @@
 {
+ "glm-5.4": [
+  "low",
+  "high",
+  "max"
+ ],
+ "minimax-m4": [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+ ],
+ "subq-savant-1.4-free": [
+  "low",
+  "high",
+  "max"
+ ],
  "longcat-2.5-free": [
   "low",
   "medium",
