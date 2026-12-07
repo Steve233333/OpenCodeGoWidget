@@ -153,6 +153,22 @@ try:
         out = re.sub(r"^\[features\]\s*\nmemories\s*=.*", '[features]\nmemories = false', out, flags=re.MULTILINE)
         if 'max_rollouts_per_startup' not in out:
             out = re.sub(r"^(disable_on_external_context\s*=.*)", r"\1\nmax_rollouts_per_startup = 2", out, flags=re.MULTILINE)
+        # 26.1201 adds a "conversation rails react to system playback audio" toy.
+        # The patched copy has its own CODEX_HOME, so it does not inherit this
+        # desktop preference from the official app's ~/.codex/config.toml.
+        audio_visualizer = "toys-audio-visualizer-enabled = true"
+        desktop_header = re.search(r"(?m)^\[desktop\]\s*$", out)
+        if desktop_header:
+            next_header = re.search(r"(?m)^\[[^\]]+\]\s*$", out[desktop_header.end():])
+            section_end = desktop_header.end() + (next_header.start() if next_header else len(out) - desktop_header.end())
+            block = out[desktop_header.start():section_end]
+            if re.search(r"(?m)^[ \t]*toys-audio-visualizer-enabled[ \t]*=", block):
+                block = re.sub(r"(?m)^[ \t]*toys-audio-visualizer-enabled[ \t]*=.*$", audio_visualizer, block)
+            else:
+                block = re.sub(r"(?m)^(\[desktop\]\s*)$", rf"\1\n{audio_visualizer}", block, count=1)
+            out = out[:desktop_header.start()] + block + out[section_end:]
+        else:
+            out = out.rstrip("\n") + f"\n\n[desktop]\n{audio_visualizer}\n"
 
     if not out.strip():
         raise ValueError("生成的 config.toml 为空")

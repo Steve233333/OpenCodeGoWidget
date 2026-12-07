@@ -62,6 +62,7 @@ conversationDetailMode = "STEPS_COMMANDS"
 followUpQueueMode = "queue"
 dock-icon-preference = "codex-system"
 defaultTerminalLocation = "bottom"
+toys-audio-visualizer-enabled = true
 preventSleepWhileRunning = true
 enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]
 show-context-window-usage = true

@@ -30,7 +30,8 @@ run_case() {
      && grep -q '^base_url = "http://127.0.0.1:19100"' "$cfg" \
      && grep -q '^experimental_bearer_token = "sk-relay-placeholder"' "$cfg" \
      && grep -q '^extract_model = "deepseek-v4.1-flash-go"' "$cfg" \
-     && grep -q '^consolidation_model = "deepseek-v4.1-flash-go"' "$cfg"; then
+     && grep -q '^consolidation_model = "deepseek-v4.1-flash-go"' "$cfg" \
+     && grep -q '^toys-audio-visualizer-enabled = true$' "$cfg"; then
     ok "${name}：config.toml 可生成且关键字段正确"
   else
     bad "${name}：config.toml 内容不对"

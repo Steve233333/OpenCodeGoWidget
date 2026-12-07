@@ -9,6 +9,7 @@ model_catalog_json = "~/.codex-deepseek/models.json"
 appearanceTheme = "system"
 localeOverride = "zh-CN"
 defaultTerminalLocation = "bottom"
+toys-audio-visualizer-enabled = true
 
 # 模型推理档位三层对齐的「桌面层」：滑杆能选哪些档位由这里决定。
 # 取值与 model_discovery.py 的 _effective_whitelist() 一致（app 默认档 + 目录里出现过的档位），
