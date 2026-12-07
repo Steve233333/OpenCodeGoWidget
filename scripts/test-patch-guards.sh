@@ -509,7 +509,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261126.2"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261207.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
@@ -564,13 +564,23 @@ grep -qF 'exit 2' "$PATCH_SH" \
 # 副本能开但下拉里没有自定义模型，且 patch-state 版本对不上 → 配置报失败。
 U_RE="$(sed -nE 's/^PATTERN_REGEX='"'"'(.*)'"'"'$/\1/p' "$PATCH_SH" | head -1)"
 P_RE="$(sed -nE 's/^PATCHED_REGEX='"'"'(.*)'"'"'$/\1/p' "$PATCH_SH" | head -1)"
+NATIVE_MARK="$(sed -nE 's/^MODEL_FILTER_NATIVE_MARKER='"'"'(.*)'"'"'$/\1/p' "$PATCH_SH" | head -1)"
 UNPATCHED_MARK="$(grep -cF 'grep -aqE "$PATCHED_REGEX" "$asar"' "$PATCH_SH" || true)"
-if [ -z "$U_RE" ] || [ -z "$P_RE" ]; then
-  bad "缺 PATTERN_REGEX / PATCHED_REGEX 定义（pattern 校验串必须集中管理）"
+if [ -z "$U_RE" ] || [ -z "$P_RE" ] || [ -z "$NATIVE_MARK" ]; then
+  bad "缺 PATTERN_REGEX / PATCHED_REGEX / native marker 定义（pattern 校验串必须集中管理）"
 elif [ "$UNPATCHED_MARK" -lt 2 ]; then
   bad "is_patched / 字节校验没有引用 \${PATCHED_REGEX}（又硬编码了？）"
 else
-  ok "pattern 正则集中在 PATTERN_REGEX / PATCHED_REGEX，且两处校验都引用它"
+  grep -qF 'MODEL_FILTER_NATIVE_MARKER' "$PATCH_SH" \
+    && grep -qF "native provider-scoped model/list" "$PATCH_SH" \
+    && ok "pattern 正则集中管理，且 26.1201+ 原生 model/list 可安全跳过" \
+    || bad "缺 26.1201+ 原生 model/list 跳过分支"
+  COUNT_GUARD="$(grep -cF "wc -l | tr -d ' ' || true)" "$PATCH_SH" || true)"
+  if [ "${COUNT_GUARD:-0}" -ge 2 ]; then
+    ok "零命中计数在 pipefail 下不会静默退出"
+  else
+    bad "grep|wc 零命中会在 pipefail 下中止脚本"
+  fi
   # 用受控样例跑真正则：历史形态 + 26.1103 形态都必须各命中 1，已打补丁形态必须 0
   re_case() {  # $1=名称 $2=文本 $3=要用的正则 $4=期望命中数
     printf '%s' "$2" > "$WORK/re.txt"

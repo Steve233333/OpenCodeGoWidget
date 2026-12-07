@@ -220,6 +220,20 @@ def t_patch_regex_various_asar():
             finally:
                 os.unlink(path)
 
+
+def t_patch_native_provider_scoped_model_list():
+    """26.1201 removed the old filter; only skip when the native marker exists
+    and every trace of the old useHiddenModels filter is gone."""
+    marker = 'providerScopedModelList:"0.169.0-alpha.1"'
+    pattern = re.compile(r'useHiddenModels&&[^=!]*(["`]amazonBedrock["`]\s*!==|!==\s*["`]amazonBedrock["`])')
+    native = 'featureVersions:{providerScopedModelList:"0.169.0-alpha.1"}'
+    transitional = native + ' useHiddenModels&&"amazonBedrock"!==a'
+    assert len(pattern.findall(native)) == 0
+    assert marker in native and "useHiddenModels" not in native
+    assert len(pattern.findall(transitional)) == 1
+    assert not (marker in transitional and "useHiddenModels" not in transitional)
+
+
 def t_patch_sparkle_feed():
     feed_old = b'https://persistent.oaistatic.com/codex-app-prod/appcast.xml'
     feed_new = b'https://invalid.invalid.invalid/codex-app-prod/appcast.xml'

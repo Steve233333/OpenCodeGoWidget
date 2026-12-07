@@ -2,6 +2,31 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.103 — 兼容 Codex 26.1201 模型目录
+
+**现象**：官方 Codex 升级到 `26.1201.41126` 后，小组件点「配置」报
+`pattern occurrences=0 (expected 1)`，旧副本仍停在 `26.1120.50957`。
+
+**根因**：26.1201 移除了旧的 `useHiddenModels` / `availableModels` 过滤，
+改为 provider-scoped `model/list`。新版 Codex CLI `0.174.0-alpha.17`
+在相同 `CODEX_HOME` 下直接返回全部 32 个模型，SubQ 等自定义模型
+均 `hidden=false`，因此旧核心补丁已经没有对应源码。
+
+**修法**：
+
+- 仅在 `providerScopedModelList:"0.169.0-alpha.1"` 原生标记存在，并且
+  `useHiddenModels` 已完全消失时，安全跳过模型可见性补丁；
+- 若新旧结构同时存在、旧结构重复或版本标记缺失，仍按原规则拒绝；
+- 修复两个 `grep | wc` 零命中在 `set -o pipefail` 下导致脚本静默退出的问题；
+- 补丁代际升至 `20261207.1`，强制同版本旧 marker 重建一次。
+
+预演使用新版官方 App 在临时目录完成完整重建：模型过滤安全跳过、
+Sparkle 禁用、CUA wrapper、778 个文件的 per-file integrity、框架摘要、
+自签与 `codesign --verify --deep --strict` 全部通过。真实 Codex
+`model/list` 返回 32 个模型，包含 `subq-savant-1.4-free-go`。
+
+版本 **1.1.11.103**。
+
 ### v1.1.11.102 — 接入 SubQ Savant 1.4 Free
 
 **新增模型**：Console 当前新增 `SubQ Savant 1.4 Free`，官方 ID 为

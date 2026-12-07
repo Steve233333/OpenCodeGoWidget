@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261126.2"
+PATCH_REVISION="20261207.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -26,11 +26,16 @@ SIGN_KEYCHAIN_PASS="$(cat "$HOME/.codex/picker-patch/.keychain-pass" 2>/dev/null
 # 上游改写过三次形态，正则必须同时吃下历史与当前两种字面量位置：
 #   26.810-26.1027：useHiddenModels&&r!==`amazonBedrock`      （标识符在前，模板串在后）
 #   26.1103+      ：useHiddenModels&&"amazonBedrock"!==a      （字面量在前，双引号）
+#   26.1201+      ：整套 useHiddenModels/availableModels 过滤被移除，model/list
+#                   改为 provider-scoped；新 codex CLI 直接返回自定义 provider 的模型。
 # 事故：26.1103 只把字面量挪到运算符前面 + 换成双引号，旧正则 occurrences=0 →
 # ABORTED:pattern-count → 安装器退化成放一份未打补丁的官方原版（下拉里没有 DeepSeek 模型）。
 PATTERNS=('a.useHiddenModels&&i!==`amazonBedrock`' 'i.useHiddenModels&&r!==`amazonBedrock`')
 PATTERN_REGEX='useHiddenModels&&[^=!]*(["`]amazonBedrock["`][[:space:]]*!==|!==[[:space:]]*["`]amazonBedrock["`])'
 PATCHED_REGEX='useHiddenModels&&[^=!]*(["`]amazonBedrock["`][[:space:]]*===|===[[:space:]]*["`]amazonBedrock["`])'
+# 0.169+ 的 providerScopedModelList 功能是官方原生兼容自定义 provider 的稳定结构标记。
+# 只有它存在且旧过滤器已完全消失时，才允许跳过模型可见性补丁；两者同时出现仍拒绝。
+MODEL_FILTER_NATIVE_MARKER='providerScopedModelList:"0.169.0-alpha.1"'
 # 26.1103 浏览器 IPC 修复必须写在 app.asar 的源头。只改
 # plugins/cache/.../.mcp.json 不够：新版每次启动都会重新生成它并把 wrapper 冲掉。
 CUA_PATCHED_MARKER='args:[t+"/w.cjs",h],command:f'
@@ -97,7 +102,12 @@ is_patched() {
   # 只有模型可见性是所有支持版本都必须有的核心补丁。CUA / 离线语言 /
   # browser-complete 是后续版本才出现的兼容补丁；旧版没有对应源码时应明确跳过，
   # 不能因此把一份健康副本永久判成 unpatched。
-  grep -aqE "$PATCHED_REGEX" "$asar" 2>/dev/null
+  if grep -aqE "$PATCHED_REGEX" "$asar" 2>/dev/null; then
+    return 0
+  fi
+  # 26.1201+：官方移除旧过滤器，provider-scoped model/list 可直接返回自定义模型。
+  grep -aqF "$MODEL_FILTER_NATIVE_MARKER" "$asar" 2>/dev/null \
+    && ! grep -aqF 'useHiddenModels' "$asar" 2>/dev/null
 }
 
 # 2026-10-22：副本**体检**。光看 asar 里有没有补丁特征不够 ——
@@ -264,29 +274,40 @@ build_patched() {
   local plist="$STAGING/Contents/Info.plist"
 
   # Unique-occurrence check: abort if the pattern moved (upstream rebuild).
-  local matches off snippet within
-  matches=$(grep -aboE "$PATTERN_REGEX" "$asar" 2>/dev/null | wc -l | tr -d ' ')
-  if [ "$matches" -ne 1 ]; then
+  local matches off snippet within model_filter_native=0
+  matches=$(grep -aboE "$PATTERN_REGEX" "$asar" 2>/dev/null | wc -l | tr -d ' ' || true)
+  if [ "$matches" -eq 1 ]; then
+    off=$(grep -aboE "$PATTERN_REGEX" "$asar" 2>/dev/null | head -1 | cut -d: -f1)
+    snippet=$(grep -aoE "$PATTERN_REGEX" "$asar" 2>/dev/null | head -1)
+    within=$(printf '%s' "$snippet" | grep -aboF "$PATCH_FROM" | head -1 | cut -d: -f1)
+    if [ -z "$within" ]; then
+      log "ERROR: cannot locate $PATCH_FROM within matched pattern, refusing"
+      discard_staging "pattern-locate"
+    fi
+    off=$((off + within))
+    printf '%s' "$PATCH_TO" | dd of="$asar" bs=1 seek="$off" count="${#PATCH_TO}" conv=notrunc 2>/dev/null
+  elif [ "$matches" -eq 0 ] \
+       && grep -aqF "$MODEL_FILTER_NATIVE_MARKER" "$asar" 2>/dev/null \
+       && ! grep -aqF 'useHiddenModels' "$asar" 2>/dev/null; then
+    model_filter_native=1
+    log "model visibility patch skipped: upstream provider-scoped model/list is native"
+  else
     log "ERROR: pattern occurrences=$matches (expected 1) for regex $PATTERN_REGEX, refusing to patch. App may have a code change."
     discard_staging "pattern-count"
   fi
-  off=$(grep -aboE "$PATTERN_REGEX" "$asar" 2>/dev/null | head -1 | cut -d: -f1)
-  snippet=$(grep -aoE "$PATTERN_REGEX" "$asar" 2>/dev/null | head -1)
-  within=$(printf '%s' "$snippet" | grep -aboF "$PATCH_FROM" | head -1 | cut -d: -f1)
-  if [ -z "$within" ]; then
-    log "ERROR: cannot locate $PATCH_FROM within matched pattern, refusing"
-    discard_staging "pattern-locate"
-  fi
-  off=$((off + within))
-  printf '%s' "$PATCH_TO" | dd of="$asar" bs=1 seek="$off" count="${#PATCH_TO}" conv=notrunc 2>/dev/null
 
   # 2026-10-22：必须校验**暂存目录里这份** asar。is_patched() 读的是正式路径，
   # 原子重建后正式路径上还是旧包（甚至还没建），拿它校验会永远失败。
-  if ! grep -aqE "$PATCHED_REGEX" "$asar" 2>/dev/null; then
+  if [ "$model_filter_native" -eq 0 ] \
+       && ! grep -aqE "$PATCHED_REGEX" "$asar" 2>/dev/null; then
     log "ERROR: patch byte verification failed, discarding staged copy"
     discard_staging "byte-verify"
   fi
-  log "pattern '$PATTERN' patched ($PATCH_FROM -> $PATCH_TO) at offset $off"
+  if [ "$model_filter_native" -eq 0 ]; then
+    log "pattern '$PATTERN' patched ($PATCH_FROM -> $PATCH_TO) at offset $off"
+  else
+    log "pattern '$PATTERN' verified unnecessary (native provider-scoped model/list)"
+  fi
 
   # Disable Sparkle updates in the patched copy: replace the feed URL with a
   # same-length RFC-2606 reserved host (always fails DNS) so the in-app
@@ -294,7 +315,7 @@ build_patched() {
   local feed_old='https://persistent.oaistatic.com/codex-app-prod/appcast.xml'
   local feed_new='https://invalid.invalid.invalid/codex-app-prod/appcast.xml'
   local feed_matches
-  feed_matches=$(grep -aboF "$feed_old" "$asar" 2>/dev/null | wc -l | tr -d ' ')
+  feed_matches=$(grep -aboF "$feed_old" "$asar" 2>/dev/null | wc -l | tr -d ' ' || true)
   if [ "$feed_matches" -eq 1 ]; then
     local feed_off
     feed_off=$(grep -aboF "$feed_old" "$asar" 2>/dev/null | head -1 | cut -d: -f1)
