@@ -2,6 +2,32 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.105 — 修复 Codex 26.1201 副本离线中文
+
+**现象**：官方 Codex 升级到 26.1201 后，`ChatGPT-Patched.app` 在离线或
+网络不可用时退回英文；语言偏好和 `zh-CN` 启动参数本身仍然存在。
+
+**根因**：26.1201 把渲染层从 `app.asar` 拆到了
+`Contents/Resources/webview.asar`。离线语言加载器
+`get("enable_i18n",!1)` 已经不在 `app.asar`，旧补丁因此安全跳过，但副本也就
+不会打开中文；同时 `webview.asar` 的 14,503 个 per-file integrity 需要一起刷新。
+
+**修法**：
+
+- 重建前在 `webview.asar` 把唯一一处 `enable_i18n` 缺省值从 `false`
+  改为 `true`，保持文件长度不变；
+- 按 ASAR 头部的精确 JSON 长度解析，兼容 JSON 后紧跟 PNG 等二进制载荷；
+- 重算 `webview.asar` 全部 14,503 个文件的 per-file SHA-256、归档头哈希，
+  同步更新 `ElectronAsarIntegrity`，再刷新框架摘要；
+- 新增带二进制载荷的 26.1201 端到端回归，防止“测试通过、真实重建失败”；
+- 补丁代际升至 `20261208.1`，同版本旧 marker 会强制重建一次。
+
+真实官方 `ChatGPT.app` 临时目录完整重建验证通过：`webview.asar` 的
+`!1` 从 1 处变为 0 处、`!0` 从 3 处变为 4 处，14503 个文件哈希与
+`Info.plist` 头哈希一致，`codesign --verify --deep --strict` 通过。
+
+版本 **1.1.11.105**。
+
 ### v1.1.11.104 — 同步 Codex 音乐可视化开关
 
 **现象**：官方 Codex 26.1201 的会话导航竖条会随系统播放音乐跳动，Codex

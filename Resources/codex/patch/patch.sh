@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261207.1"
+PATCH_REVISION="20261208.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -337,15 +337,111 @@ build_patched() {
   # cannot be removed), (3) sha256(new header JSON) back into Info.plist
   # ElectronAsarIntegrity (the archive-level gate is fail-closed).
   # python 用 -u 关闭块缓冲，心跳日志才能实时写入文件
+  local webview_asar="$STAGING/Contents/Resources/webview.asar"
+  if [ -f "$webview_asar" ]; then
+    # 26.1201 moved the renderer UI into Resources/webview.asar. The i18n
+    # loader therefore no longer exists in app.asar. Patch it first, update
+    # its plist archive hash, then let the app.asar block below recompute the
+    # combined framework digest from both asar entries.
+    if ! python3 -u - "$webview_asar" "$plist" >>"$LOG" 2>&1 <<'PYEOF'
+import hashlib, json, os, plistlib, struct, sys
+
+asar, plist = sys.argv[1], sys.argv[2]
+with open(asar, 'rb') as f:
+    raw = f.read()
+_payload_size, header_size, _header_string_size, json_size = struct.unpack('<IIII', raw[:16])
+blob = raw[16:16 + json_size]
+header, end = json.JSONDecoder().raw_decode(blob.decode('utf-8'))
+assert end == len(blob), 'webview asar header length mismatch'
+assert 'files' in header, 'webview asar header parse failed'
+hstart, hend = 16, 16 + end
+buf = bytearray(raw)
+assert len(buf) == len(raw)
+
+old = b'get("enable_i18n",!1)'
+new = b'get("enable_i18n",!0)'
+count = buf.count(old)
+assert count <= 1, 'webview i18n default: found %d, expected at most 1' % count
+if count:
+    buf = buf.replace(old, new)
+    print('offline i18n default (webview.asar): 1 occurrence(s) patched')
+else:
+    print('offline i18n default (webview.asar): already patched or source absent - skipped')
+
+def walk(node, prefix=''):
+    out = []
+    for name, entry in node.get('files', {}).items():
+        p = (prefix + '/' + name) if prefix else name
+        if 'files' in entry:
+            out += walk(entry, p)
+        else:
+            out.append((p, entry))
+    return out
+
+base = 8 + header_size
+hdr = bytes(buf[hstart:hend])
+nfiles = 0
+for p, e in walk(header):
+    integ = e.get('integrity')
+    if not integ or 'offset' not in e:
+        continue
+    assert integ.get('algorithm') == 'SHA256', 'webview unexpected algorithm %s' % p
+    off = base + int(e['offset'])
+    size = int(e['size'])
+    content = bytes(buf[off:off + size])
+    assert len(content) == size, 'webview short read %s' % p
+    bs = int(integ['blockSize'])
+    idx = list(range(0, size, bs)) or [0]
+    blocks = [hashlib.sha256(content[i:i + bs]).hexdigest() for i in idx]
+    whole = hashlib.sha256(content).hexdigest()
+    old_unit = '"hash":"%s","blockSize":%d,"blocks":[%s]' % (
+        integ['hash'], bs, ','.join('"%s"' % b for b in integ['blocks']))
+    new_unit = '"hash":"%s","blockSize":%d,"blocks":[%s]' % (
+        whole, bs, ','.join('"%s"' % b for b in blocks))
+    assert len(old_unit) == len(new_unit), 'webview unit length %s' % p
+    ob, nb = old_unit.encode(), new_unit.encode()
+    assert hdr.count(ob) >= 1, 'webview unit missing %s' % p
+    hdr = hdr.replace(ob, nb)
+    nfiles += 1
+print('webview per-file integrity recomputed: %d files' % nfiles)
+json.loads(hdr.decode('utf-8'))
+buf[hstart:hend] = hdr
+
+new_hash = hashlib.sha256(bytes(buf[hstart:hend])).hexdigest()
+with open(plist, 'rb') as f:
+    pl = plistlib.load(f)
+key = 'Resources/webview.asar'
+assert key in pl['ElectronAsarIntegrity'], 'missing plist webview integrity entry'
+pl['ElectronAsarIntegrity'][key]['hash'] = new_hash
+with open(plist, 'wb') as f:
+    plistlib.dump(pl, f)
+print('webview header sha256 -> plist: %s...' % new_hash[:16])
+
+assert len(buf) == len(raw), 'webview file size changed!'
+tmp = asar + '.integrity.tmp'
+with open(tmp, 'wb') as f:
+    f.write(bytes(buf))
+os.replace(tmp, asar)
+print('webview asar rewritten, size unchanged: %d' % len(buf))
+PYEOF
+    then
+      log "ERROR: webview.asar i18n/integrity refresh failed, removing broken copy"
+      discard_staging "webview-integrity"
+    fi
+  else
+    log "webview.asar not present (older build) - i18n patch skipped"
+  fi
+
   if ! python3 -u - "$asar" "$plist" >>"$LOG" 2>&1 <<'PYEOF'
 import struct, json, hashlib, re, plistlib, glob, os
 asar, plist = __import__('sys').argv[1], __import__('sys').argv[2]
 with open(asar, 'rb') as f:
     raw = f.read()
-payload_size, header_size, str_size = struct.unpack('<III', raw[:12])
-blob = raw[16:16 + str_size]
+_payload_size, header_size, _header_string_size, json_size = struct.unpack('<IIII', raw[:16])
+blob = raw[16:16 + json_size]
 text = blob.decode('utf-8')
 header, end = json.JSONDecoder().raw_decode(text)
+assert end == len(blob), 'asar header length mismatch'
 assert 'files' in header, 'asar header parse failed'
 hstart, hend = 16, 16 + end
 buf = bytearray(raw)

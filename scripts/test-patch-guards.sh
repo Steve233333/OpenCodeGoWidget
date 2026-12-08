@@ -439,8 +439,15 @@ plist = contents / 'Info.plist'
 
 # 最小合法 asar：空 files 树，无 per-file integrity；只验证旧版三处可选补丁缺失时
 # integrity 脚本能走完，不再重跑模型/Sparkle 的外层 shell 补丁。
+# ASAR 头的前 16 字节依次是固定值、头长度、头字符串长度、精确 JSON 长度；
+# JSON 后用零填充到 4 字节边界，载荷从这里开始。
 header = b'{"files":{}}'
-raw = struct.pack('<III', 32, len(header), len(header)) + b'\0' * 4 + header + b'\0' * 32
+header_size = ((len(header) + 8 + 3) // 4) * 4
+padding = header_size - 8 - len(header)
+raw = (
+    struct.pack('<IIII', 4, header_size, header_size - 4, len(header))
+    + header + b'\0' * padding + b'\0' * 32
+)
 asar.write_bytes(raw)
 with plist.open('wb') as fh:
     plistlib.dump({
@@ -491,6 +498,105 @@ else
   bad "26.1013 旧版端到端回归（四处可选补丁缺失仍会 ABORTED:integrity）"
 fi
 
+# 26.1201 把 UI 搬进 webview.asar。它的头部 JSON 后可能紧跟二进制载荷，
+# 不能把固定长度的 blob 整体 decode；必须按第 4 个长度字段截取 JSON。
+if python3 - "$PATCH_SH" "$WORK/webview-build" <<'PY'
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import plistlib
+import struct
+import sys
+
+patch_sh = Path(sys.argv[1])
+work = Path(sys.argv[2])
+text = patch_sh.read_text(encoding='utf-8')
+start_marker = '  if ! python3 -u - "$webview_asar" "$plist" >>"$LOG" 2>&1 <<\'PYEOF\'\n'
+end_marker = '\nPYEOF\n'
+try:
+    start = text.index(start_marker) + len(start_marker)
+    end = text.index(end_marker, start)
+except ValueError:
+    print('FAIL 找不到 webview i18n Python heredoc')
+    raise SystemExit(1)
+code = text[start:end]
+
+work.mkdir(parents=True)
+asar = work / 'webview.asar'
+plist = work / 'Info.plist'
+content = b'prefix;let enabled=x?.get("enable_i18n",!1);suffix'
+content_hash = hashlib.sha256(content).hexdigest()
+patched_content_hash = hashlib.sha256(
+    content.replace(b'get("enable_i18n",!1)', b'get("enable_i18n",!0)')
+).hexdigest()
+header_obj = {
+    'files': {
+        'main.js': {
+            'size': len(content),
+            'offset': '0',
+            'integrity': {
+                'algorithm': 'SHA256',
+                'hash': content_hash,
+                'blockSize': 4194304,
+                'blocks': [content_hash],
+            },
+        },
+    },
+}
+header = json.dumps(header_obj, separators=(',', ':')).encode()
+header_size = ((len(header) + 8 + 3) // 4) * 4
+padding = header_size - 8 - len(header)
+raw = (
+    struct.pack('<IIII', 4, header_size, header_size - 4, len(header))
+    + header + b'\0' * padding + content
+)
+asar.write_bytes(raw)
+with plist.open('wb') as fh:
+    plistlib.dump({
+        'ElectronAsarIntegrity': {
+            'Resources/webview.asar': {
+                'algorithm': 'SHA256',
+                'hash': '0' * 64,
+            },
+        },
+    }, fh)
+
+old_argv = sys.argv[:]
+sys.argv = ['-', str(asar), str(plist)]
+out = io.StringIO()
+try:
+    with contextlib.redirect_stdout(out):
+        exec(compile(code, '<webview-i18n>', 'exec'), {})
+finally:
+    sys.argv = old_argv
+
+patched = asar.read_bytes()
+assert len(patched) == len(raw), 'webview fixture size changed'
+assert b'get("enable_i18n",!1)' not in patched, 'false→true replacement missing'
+assert b'get("enable_i18n",!0)' in patched, 'false→true replacement result missing'
+_, new_header_size, _, new_json_size = struct.unpack('<IIII', patched[:16])
+new_header = patched[16:16 + new_json_size]
+expected_hash = hashlib.sha256(new_header).hexdigest()
+with plist.open('rb') as fh:
+    pl = plistlib.load(fh)
+actual_hash = pl['ElectronAsarIntegrity']['Resources/webview.asar']['hash']
+assert actual_hash == expected_hash, 'webview plist header hash not refreshed'
+parsed = json.loads(new_header.decode('utf-8'))
+entry = parsed['files']['main.js']
+assert entry['integrity']['hash'] == patched_content_hash, (
+    'webview per-file hash not refreshed'
+)
+assert new_header_size == header_size, 'webview header size changed'
+print('ok   26.1201 webview.asar：二进制载荷不干扰解析，i18n 和完整性哈希均已刷新')
+PY
+then
+  ok "26.1201 webview.asar 端到端：i18n 替换、JSON 解析和完整性刷新"
+else
+  bad "26.1201 webview.asar 端到端回归"
+fi
+
 grep -qF '"$RES_DIR"/patch/scripts/*' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
   && ok "安装器会把 CUA wrapper 脚本同步进 picker-patch" || bad "安装器漏同步 CUA wrapper 脚本"
 grep -qF 'PATCH_REV=' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
@@ -509,7 +615,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261207.1"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261208.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
