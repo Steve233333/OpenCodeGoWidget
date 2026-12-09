@@ -33,7 +33,7 @@ struct GoQuota: Codable, Equatable, Identifiable {
     /// 官方促销备注（如 "4x · 9 月 20 日结束"）；旧缓存没有这个字段时解码为 nil
     var note: String? = nil
 
-    /// 行内小标签：优先取备注开头的乘数（4x / 1.5x），拿不到就取前 6 个字符
+    /// 行内小标签：优先取备注开头的乘数（4x / 1.5x），再区分限区、限时和限免。
     var badge: String? {
         guard let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let head = note.split(separator: " ").first.map(String.init) ?? note
@@ -41,9 +41,14 @@ struct GoQuota: Codable, Equatable, Identifiable {
             return head.lowercased()
         }
         let lower = note.lowercased()
-        if lower.contains("limited regions"), lower.contains("limited time") { return "限区限时" }
-        if lower.contains("limited regions") { return "限区" }
-        if lower.contains("limited time") { return "限免" }
+        let limitedRegions = lower.contains("limited regions")
+        let limitedTime = lower.contains("limited time")
+        if limitedRegions && limitedTime {
+            // Step 5 等付费模型也会标 Limited time，但那只是限时加量，不是免费。
+            return isUnlimited ? "限区限免" : "限区·加量"
+        }
+        if limitedRegions { return "限区" }
+        if limitedTime { return isUnlimited ? "限免" : "限时加量" }
         return String(note.prefix(6))
     }
 

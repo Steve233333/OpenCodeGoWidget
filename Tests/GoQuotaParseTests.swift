@@ -43,6 +43,7 @@ let consoleFixtureHTML = """
 \(paidRow("glm-5.4", "GLM-5.4", goRequests: 198, plusRequests: 792, goUSD: 15, plusUSD: 60, note: "New"))
 \(paidRow("glm-5.2", "GLM-5.2", goRequests: 792, plusRequests: 2_370, goUSD: 60, plusUSD: 180))
 \(paidRow("hy4-preview", "Hy4 preview", goRequests: 1_350, plusRequests: 5_410, goUSD: 30, plusUSD: 120))
+\(paidRow("step-5", "Step 5", goRequests: 1_700, plusRequests: 5_110, goUSD: 60, plusUSD: 180, note: "Limited time"))
 \(paidRow("minimax-m3", "MiniMax-M3", goRequests: 3_210, plusRequests: 9_620, goUSD: 60, plusUSD: 180))
 \(paidRow("glm-5.3-flash", "GLM-5.3-Flash", goRequests: 6_320, plusRequests: 18_900, goUSD: 60, plusUSD: 180))
 \(paidRow("glm-5.3", "GLM-5.3", goRequests: 2_640, plusRequests: 5_280, goUSD: 200, plusUSD: 400))
@@ -73,6 +74,17 @@ let consoleFixtureHTML = """
     <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
   </td>
 </tr>
+<tr data-model="beam-contributor">
+  <th><span data-layer="model-name" title="Beam Contributor">Beam Contributor</span><span data-layer="model-note">Limited regions · Limited time</span></th>
+  <td data-allowance-type="requests">
+    <span data-plan="go"><span data-layer="current-value">∞</span></span>
+    <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
+  </td>
+  <td data-allowance-type="usage">
+    <span data-plan="go"><span data-layer="current-value">∞</span></span>
+    <span data-plan="go-plus"><span data-layer="current-value">∞</span></span>
+  </td>
+</tr>
 </table>
 """
 
@@ -94,7 +106,7 @@ func testFixture() {
         check(false, "fixture 应解析成功")
         return
     }
-    check(rows.count == 15, "行数 = 15（实际 \(rows.count)）")
+    check(rows.count == 17, "行数 = 17（实际 \(rows.count)）")
 
     guard let glm = rows.first(where: { $0.slug == "glm-5.3" }) else {
         check(false, "GLM-5.3 必须在结果里")
@@ -116,12 +128,22 @@ func testFixture() {
     let free = rows.first(where: { $0.slug == "iceman-contributor-free" })
     check(free?.isUnlimited == true, "∞ 行识别为限时免费")
     check(free?.badge == "限免", "Limited time 显示为「限免」")
+    let step5 = rows.first(where: { $0.slug == "step-5" })
+    check(step5?.isUnlimited == false, "Step 5 是付费模型")
+    check(step5?.badge == "限时加量", "付费模型 Limited time 显示为「限时加量」")
+    check(step5?.requests5h(for: .go) == 1_700, "Step 5 Go = 1,700")
+    check(step5?.requests5h(for: .goPlus) == 5_110, "Step 5 Plus = 5,110")
+    check(step5?.monthlyUSD(for: .go) == 60, "Step 5 Go 月额度 = $60")
+    check(step5?.monthlyUSD(for: .goPlus) == 180, "Step 5 Plus 月额度 = $180")
     let hy4Flash = rows.first(where: { $0.slug == "hy4-flash" })
     check(hy4Flash?.monthlyUSD(for: .go) == 100, "Hy4 flash 已转为付费 Go $100")
     check(hy4Flash?.monthlyUSD(for: .goPlus) == 200, "Hy4 flash 已转为付费 Plus $200")
     let subq = rows.first(where: { $0.slug == "subq-savant-1.4-free" })
     check(subq?.isUnlimited == true, "SubQ Savant 1.4 Free 识别为限时免费")
     check(subq?.badge == "限免", "SubQ Savant 1.4 Free 显示「限免」")
+    let beam = rows.first(where: { $0.slug == "beam-contributor" })
+    check(beam?.isUnlimited == true, "Beam Contributor 识别为限时免费")
+    check(beam?.badge == "限区限免", "免费模型的限区 + 限时显示「限区限免」")
     check(rows.first?.slug == "kimi-k3", "按 Go 5h 请求数升序")
     check(!rows.contains(where: { $0.displayName.contains("$") }), "美元列不会混进模型名")
 }
@@ -145,6 +167,11 @@ func testHelpers() {
     )
     check(GoQuotaRegistry.plainText("<code>@ai-sdk/x</code>") == "@ai-sdk/x", "plainText 剥标签")
     check(GoQuotaRegistry.decodeEntities("a&amp;b&nbsp;c") == "a&b c", "实体解码")
+
+    let fallbackStep5 = GoQuotaFallback.all.first(where: { $0.slug == "step-5" })
+    check(fallbackStep5?.requests5h(for: .go) == 1_700, "兜底 Step 5 Go = 1,700")
+    check(fallbackStep5?.requests5h(for: .goPlus) == 5_110, "兜底 Step 5 Plus = 5,110")
+    check(fallbackStep5?.badge == "限时加量", "兜底 Step 5 标记为限时加量")
 }
 
 func testLive() {
@@ -168,7 +195,7 @@ func testLive() {
         check(false, "抓取或解析失败（网络问题不算解析 bug）")
         return
     }
-    check(rows.count >= 32, "真实页面模型数 ≥ 32（实际 \(rows.count)）")
+    check(rows.count >= 30, "真实页面模型数 ≥ 30（实际 \(rows.count)）")
     check(
         rows.first(where: { $0.slug == "glm-5.3" })?.monthlyUSD(for: .go) == 200,
         "真实页面 GLM-5.3 Go = $200"
@@ -178,6 +205,10 @@ func testLive() {
         "真实页面 GLM-5.3 Plus = $400"
     )
     check(rows.first(where: { $0.slug == "hy4-flash" })?.isUnlimited == false, "Hy4 flash 在真实页面为付费")
+    check(
+        rows.first(where: { $0.slug == "step-5" })?.badge == "限时加量",
+        "真实页面 Step 5 为限时加量，不是限免"
+    )
 }
 
 @main

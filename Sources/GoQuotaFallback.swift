@@ -42,7 +42,12 @@ enum GoQuotaFallback {
         quota("qwen3.8-max", "Qwen3.8 Max", goRequests: 162, plusRequests: 647, goUSD: 15, plusUSD: 60),
         quota("grok-4.7", "Grok 4.7", goRequests: 169, plusRequests: 676, goUSD: 15, plusUSD: 60),
         quota("glm-5.4", "GLM-5.4", goRequests: 198, plusRequests: 792, goUSD: 15, plusUSD: 60, note: "New"),
-        quota("step-5", "Step 5", goRequests: 426, plusRequests: 1_700, goUSD: 15, plusUSD: 60),
+        quota(
+            "step-5", "Step 5",
+            goRequests: 1_700, plusRequests: 5_110,
+            goUSD: 60, plusUSD: 180,
+            note: "Limited time"
+        ),
         quota("qwen4-max", "Qwen4 Max", goRequests: 463, plusRequests: 1_850, goUSD: 15, plusUSD: 60),
         quota("kimi-k3.1-pro", "Kimi K3.1 Pro", goRequests: 588, plusRequests: 1_180, goUSD: 60, plusUSD: 120),
         quota("minimax-m4", "MiniMax M4", goRequests: 790, plusRequests: 3_160, goUSD: 15, plusUSD: 60, note: "New"),
