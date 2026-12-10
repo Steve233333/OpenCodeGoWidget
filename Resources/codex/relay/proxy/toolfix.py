@@ -163,6 +163,32 @@ def _repair_history_args(args):
     return "{}"
 
 
+def _coerce_arguments_to_string(args):
+    """Turn any non-string `arguments` value into the JSON string the API wants.
+
+    Codex usually stores `arguments` as a string, but history replayed after a
+    model switch can carry the parsed object form (dict/list) — e.g. a chat
+    bridge adapter that returned arguments as JSON instead of a JSON string.
+    The Go/Zen validator rejects the whole turn before the model runs:
+
+        Validation failed: input/200/arguments: must be string
+
+    Dict/list are re-serialized; anything else (None, numbers, bools) becomes
+    "{}" because a tool call cannot carry positional or empty parameters.
+    """
+    if isinstance(args, dict):
+        try:
+            return json.dumps(args, ensure_ascii=False)
+        except Exception:
+            return "{}"
+    if isinstance(args, list):
+        try:
+            return json.dumps(args, ensure_ascii=False)
+        except Exception:
+            return "{}"
+    return "{}"
+
+
 def _normalize_fc_args_history(parsed):
     """Repair broken assistant function_call arguments in replayed history.
 
@@ -171,22 +197,36 @@ def _normalize_fc_args_history(parsed):
     model imitates its own malformed history when they are replayed verbatim.
     Whole-number floats are coerced to int for the same imitation reason
     (Muse re-emits yield_time_ms 30000.0 seen in its own history).
+
+    Non-string arguments are a separate fault (2026-12-10): switching models
+    mid-thread replays items whose arguments arrived as an object, and the
+    Go/Zen validator answers `input/N/arguments: must be string`.  Coerce
+    those to JSON strings before the type check so every call site benefits.
+
     Only zen/go routes call this; healthy history is left byte-identical.
     """
     input_items = parsed.get("input") if isinstance(parsed, dict) else None
     if not isinstance(input_items, list):
         return False
     changed = False
-    for item in input_items:
-        if not isinstance(item, dict) or item.get("type") != "function_call":
+    for idx, item in enumerate(input_items):
+        if not isinstance(item, dict) or "arguments" not in item:
             continue
-        args = item.get("arguments")
-        if isinstance(args, str):
-            fixed = _repair_history_args(args)          # 合法 JSON 是上游硬要求（截断/空串都会 400）
-            if fixed != args:
-                item["arguments"] = fixed
-                changed = True
-        args = item.get("arguments")
+        args = item["arguments"]
+        if not isinstance(args, str):
+            fixed = _coerce_arguments_to_string(args)
+            item["arguments"] = fixed
+            changed = True
+            _log(f"[relay] coerced non-string arguments at input/{idx} "
+                 f"({type(args).__name__}) to JSON string for upstream")
+            args = fixed
+        if item.get("type") != "function_call":
+            continue
+        fixed = _repair_history_args(args)              # 合法 JSON 是上游硬要求（截断/空串都会 400）
+        if fixed != args:
+            item["arguments"] = fixed
+            changed = True
+        args = item["arguments"]
         if isinstance(args, str):
             coerced = _coerce_float_ints_in_args_str(args)
             if coerced != args:

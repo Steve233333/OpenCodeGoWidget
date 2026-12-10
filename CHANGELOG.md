@@ -2,6 +2,40 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.109 — 修复切换模型后 `input/N/arguments: must be string`
+
+**现象**：在长对话里切到 SubQ Savant 1.4（Go）后，整轮直接失败：
+
+```text
+Validation failed: input/200/arguments: must be string
+```
+
+模型根本没开始回答，换一句话、重试都没用，因为失败的是**回放的历史**，不是
+这一句输入。
+
+**根因**：Responses 协议里 `function_call.arguments` 必须是 **JSON 字符串**。
+但 Codex 的历史里可能存着已被解析成对象的 `arguments`（前一个模型/适配器
+直接回了 JSON 对象，Codex 原样落盘）。切换模型后整段历史被重放，Go/Zen 的
+校验器看到对象就整单拒绝。
+
+relay 原本已经有 `_normalize_fc_args_history`，但它只处理**字符串**里的坏
+JSON（截断、缺 `{"`、整数字段变成浮点），遇到非字符串直接 `continue`，
+于是对象形态一路漏到上游。
+
+**修法**：
+
+- 历史里任何 `arguments` 只要不是字符串，就统一转成 JSON 字符串：
+  `dict`/`list` 走 `json.dumps`，`None`/数字/布尔退化成 `"{}"`；
+- 转换时记录 `input/<下标>` 和原类型，下次再遇到能直接定位是哪一条；
+- 字符串形态的历史保持原样，不产生多余改动（幂等）。
+
+**验证**：构造一条 `arguments` 为对象的请求直发本机 relay，修复前稳定
+复现 `Validation failed: input/1/arguments: must be string`；修复后同一请求
+HTTP 200，日志出现
+`coerced non-string arguments at input/1 (dict) to JSON string`，模型正常回答。
+
+版本 **1.1.11.109**。
+
 ### v1.1.11.108 — 流式不再注入假 `web_search`，搜索意图改走预搜
 
 **现象**：模型回复「这个环境里网页搜索工具不可用，我改用命令行直接查 GitHub」。

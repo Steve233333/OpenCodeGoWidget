@@ -883,3 +883,36 @@ PY
 
 实测同一句「查一下这个模拟人唱歌的项目是什么啊，怎么搞」返回 DiffSinger /
 so-vits-svc 的真实结果，模型直接给出完整回答，没有 `unsupported call`。
+
+### 43. 切换模型后 `input/N/arguments: must be string`（2026-12-10，1.1.11.109）
+
+症状：长对话里把模型切成 SubQ / 其他 Go 模型，整轮直接失败：
+
+```text
+Validation failed: input/200/arguments: must be string
+```
+
+重发同一句、换措辞都没用，因为失败的是**回放的历史**。
+
+根因：Responses 协议要求 `function_call.arguments` 是 **JSON 字符串**。
+Codex 的历史里可能存着对象形态（前一个模型或桥接适配器直接返回了解析后的
+JSON，Codex 原样落盘）。切模型后历史整段重放，Go/Zen 校验器看到对象就拒绝。
+
+判断方法：报错路径是 `input/<大下标>/arguments`（不是 `tools/...`），且只在
+切换模型后的长会话出现；短会话/新会话正常。
+
+修法（`toolfix.py`）：
+
+- `_coerce_arguments_to_string`：`dict`/`list` → `json.dumps`，
+  `None`/数字/布尔 → `"{}"`；
+- `_normalize_fc_args_history` 先做这层类型归一，再做原有的坏 JSON 修复，
+  日志会打印 `coerced non-string arguments at input/<i> (<type>)`；
+- 字符串历史保持原样，函数幂等。
+
+验收（本机直发 relay）：
+
+```bash
+# input 里塞一条 {"type":"function_call","arguments":{"cmd":"ls"},...}
+# 修复前：400 Validation failed: input/1/arguments: must be string
+# 修复后：200，日志出现 coerced non-string arguments at input/1 (dict)
+```

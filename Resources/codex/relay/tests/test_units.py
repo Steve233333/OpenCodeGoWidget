@@ -828,6 +828,23 @@ def test_colon_prefix_streams_once_disambiguated():
     assert tr.on_finish("stop", None)
 
 
+def test_non_string_arguments_coerced_to_json_string():
+    """切换模型后历史里 arguments 可能是对象，Go/Zen 只收字符串。"""
+    parsed = {"input": [
+        {"type": "function_call", "call_id": "c1", "name": "exec_command",
+         "arguments": {"cmd": "ls"}},
+        {"type": "function_call", "call_id": "c2", "name": "exec_command",
+         "arguments": None},
+        {"type": "function_call", "call_id": "c3", "name": "exec_command",
+         "arguments": '{"cmd": "pwd"}'},
+    ]}
+    assert vp._normalize_fc_args_history(parsed) is True
+    assert json.loads(parsed["input"][0]["arguments"]) == {"cmd": "ls"}
+    assert parsed["input"][1]["arguments"] == "{}"
+    assert parsed["input"][2]["arguments"] == '{"cmd": "pwd"}'
+    assert vp._normalize_fc_args_history(parsed) is False
+
+
 def test_tool_output_image_array_becomes_user_message():
     """view_image 的数组输出要拆成字符串 + 图片消息，Go 网关才收。"""
     parsed = {"input": [
