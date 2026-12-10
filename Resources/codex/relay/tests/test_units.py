@@ -828,6 +828,25 @@ def test_colon_prefix_streams_once_disambiguated():
     assert tr.on_finish("stop", None)
 
 
+def test_call_idless_tool_items_dropped():
+    """Codex 内部 agent 输出没有 call_id，重放会被 Go/Zen 整轮拒绝。"""
+    parsed = {"input": [
+        {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+        {"type": "function_call_output", "name": "goal_objective", "namespace": "agent",
+         "output": "做完你的任务再停下来"},
+        {"type": "function_call_output", "call_id": "", "output": "orphan"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+        {"type": "mcp_call", "id": "m1", "name": "x", "arguments": "{}",
+         "server_label": "s", "output": ""},
+    ]}
+    assert vp._drop_call_idless_tool_items(parsed) is True
+    assert [i.get("type") for i in parsed["input"]] == [
+        "message", "function_call_output", "mcp_call"]
+    assert parsed["input"][1]["call_id"] == "c1"
+    # 幂等：再跑一次不应改动
+    assert vp._drop_call_idless_tool_items(parsed) is False
+
+
 def test_non_string_arguments_coerced_to_json_string():
     """切换模型后历史里 arguments 可能是对象，Go/Zen 只收字符串。"""
     parsed = {"input": [

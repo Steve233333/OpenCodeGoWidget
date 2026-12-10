@@ -189,6 +189,49 @@ def _coerce_arguments_to_string(args):
     return "{}"
 
 
+# Tool-call item types that require a string call_id in the Responses schema.
+_CALL_ID_REQUIRED_TYPES = frozenset({
+    "function_call", "function_call_output",
+    "custom_tool_call", "custom_tool_call_output",
+    "local_shell_call", "local_shell_call_output",
+    "computer_call", "computer_call_output",
+})
+
+
+def _drop_call_idless_tool_items(parsed):
+    """Drop tool items that have no usable `call_id` (2026-12-10).
+
+    Codex injects internal agent outputs — e.g.
+    `{"type":"function_call_output","name":"goal_objective",
+      "namespace":"agent","output":"..."}` — that carry no `call_id`.  The
+    Responses validator requires one, so replaying such an item kills the
+    whole turn before the model runs:
+
+        Validation failed: input/2044: must have required property 'call_id'
+
+    These items have no originating call to attach to, so dropping them from
+    the upstream request loses nothing (the text is already in the thread).
+    Note: `mcp_call` is deliberately excluded — it uses `id`, not `call_id`.
+    """
+    input_items = parsed.get("input") if isinstance(parsed, dict) else None
+    if not isinstance(input_items, list):
+        return False
+    kept = []
+    changed = False
+    for idx, item in enumerate(input_items):
+        if isinstance(item, dict) and item.get("type") in _CALL_ID_REQUIRED_TYPES:
+            call_id = item.get("call_id")
+            if not isinstance(call_id, str) or not call_id.strip():
+                changed = True
+                _log(f"[relay] dropped {item.get('type')} at input/{idx} "
+                     f"without call_id (name={item.get('name')!r})")
+                continue
+        kept.append(item)
+    if changed:
+        input_items[:] = kept
+    return changed
+
+
 def _normalize_fc_args_history(parsed):
     """Repair broken assistant function_call arguments in replayed history.
 

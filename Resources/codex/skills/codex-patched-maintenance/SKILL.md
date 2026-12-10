@@ -916,3 +916,40 @@ JSON，Codex 原样落盘）。切模型后历史整段重放，Go/Zen 校验器
 # 修复前：400 Validation failed: input/1/arguments: must be string
 # 修复后：200，日志出现 coerced non-string arguments at input/1 (dict)
 ```
+
+### 44. 目标续跑后 `input/N: must have required property 'call_id'`（2026-12-10，1.1.11.110）
+
+症状：长任务里回复「继续」/目标续跑时整轮失败：
+
+```text
+Validation failed: input/2044: must have required property 'call_id'
+```
+
+重发无效，因为失败的是回放历史。
+
+根因：Codex 的「目标」机制往历史里写内部 agent 输出项：
+
+```json
+{"type":"function_call_output","name":"goal_objective",
+ "namespace":"agent","output":"做完你的任务再停下来"}
+```
+
+它不是真实工具调用，所以没有 `call_id`；而 Responses 协议要求
+`function_call_output.call_id` 必填，Go/Zen 校验器直接拒绝整个请求。
+
+判断方法：报错路径是 `input/<大下标>: must have required property 'call_id'`，
+且只在长会话/目标续跑时出现；rollout 里能搜到 `"name": "goal_objective"`
+且该行没有 `call_id`。
+
+修法（`toolfix.py`）：
+
+- `_drop_call_idless_tool_items`：对
+  `function_call(_output)` / `custom_tool_call(_output)` /
+  `local_shell_call` / `computer_call`，只要 `call_id` 不是非空字符串，就从
+  上游请求里删掉；
+- 本地 Codex 会话记录不动，UI 历史不受影响；
+- 日志：`dropped function_call_output at input/<i> without call_id (name=...)`；
+- `mcp_call` 不处理（它用 `id` 而不是 `call_id`）。
+
+验收（本机直发 relay）：input 里塞一条无 `call_id` 的 `function_call_output`，
+修复前 400 `input/1: must have required property 'call_id'`，修复后 200。

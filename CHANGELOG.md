@@ -2,6 +2,45 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.110 — 修复 `input/N: must have required property 'call_id'`
+
+**现象**：在长任务/目标续跑里回复「继续」时，整轮连续两次失败：
+
+```text
+Validation failed: input/2044: must have required property 'call_id'
+```
+
+模型没有开始执行，重发也一样 —— 又是**重放历史**里的坏项。
+
+**根因**：Codex 的「目标」机制会往会话历史里写内部 agent 输出：
+
+```json
+{"type": "function_call_output", "name": "goal_objective",
+ "namespace": "agent", "output": "做完你的任务再停下来"}
+```
+
+这种项本来就没有真实工具调用，所以**没有 `call_id`**。但 Responses 协议里
+`function_call_output.call_id` 是必填字段，Go/Zen 校验器看到就拒绝整个请求。
+历史越长越容易撞上，与当前这句话无关。
+
+**修法**：
+
+- 在 zen/go 路由上扫描回放历史，凡是
+  `function_call` / `function_call_output` / `custom_tool_call` /
+  `custom_tool_call_output` / `local_shell_call` / `computer_call` 缺少有效
+  `call_id` 的项，从**上游请求**里剔除（本地会话记录不动，UI 不受影响）；
+- 这些项没有对应的调用可挂，删掉不丢信息；
+- 日志记录 `input/<下标>` 与 `name`，例如
+  `dropped function_call_output at input/1 without call_id (name='goal_objective')`；
+- `mcp_call` 不在处理范围（它用的是 `id`，不是 `call_id`）。
+
+**验证**：构造一条 `goal_objective` 无 `call_id` 的请求直发本机 relay：
+
+- 修复前：`400 Validation failed: input/1: must have required property 'call_id'`
+- 修复后：`200`，模型正常回答，日志出现 `dropped function_call_output ...`
+
+版本 **1.1.11.110**。
+
 ### v1.1.11.109 — 修复切换模型后 `input/N/arguments: must be string`
 
 **现象**：在长对话里切到 SubQ Savant 1.4（Go）后，整轮直接失败：

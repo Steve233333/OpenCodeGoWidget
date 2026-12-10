@@ -26,7 +26,8 @@ from .policy import (NATIVE_PROBES, ROUTE_BRIDGE, ROUTE_MESSAGES, ROUTE_NATIVE_O
 from .search_sidecar import (_inject_synthetic_web_search, _is_web_search_tool_call,
                              _looks_like_web_search, _normalize_web_search_call,
                              _perform_web_search, web_search_query_from_user_text)
-from .toolfix import (_fix_tool_required, _normalize_fc_args_history,
+from .toolfix import (_drop_call_idless_tool_items, _fix_tool_required,
+                      _normalize_fc_args_history,
                       _normalize_function_call_outputs,
                       _normalize_input_item_ids, _normalize_reasoning_history,
                       _sanitize_input_ids)
@@ -289,6 +290,9 @@ class RequestPipelineMixin:
             wsc_changed = (zen_changed or go_changed) and _normalize_web_search_call(parsed)
             ac_changed = (zen_changed or go_changed) and _normalize_assistant_content(parsed)
             fca_changed = (zen_changed or go_changed) and _normalize_fc_args_history(parsed)
+            # Codex 的内部 agent 输出（goal_objective 等）没有 call_id，Go/Zen
+            # 校验器会整轮 400：input/N: must have required property 'call_id'。
+            cid_changed = (zen_changed or go_changed) and _drop_call_idless_tool_items(parsed)
             # view_image replays its screenshot as a content array; the zen/go
             # validator only accepts function_call_output.output as a string.
             fco_changed = (zen_changed or go_changed) and _normalize_function_call_outputs(parsed)
@@ -326,7 +330,7 @@ class RequestPipelineMixin:
                         reasoning_changed = True
             if (model_changed or zen_changed or go_changed or tools_changed or verbosity_changed
                     or synth_changed or proactive_changed or wsc_changed or ac_changed
-                    or fca_changed or fco_changed or id_changed or reasoning_history_changed
+                    or fca_changed or fco_changed or cid_changed or id_changed or reasoning_history_changed
                     or id_prefix_changed or req_changed or reasoning_changed
                     or muse_schema_changed
                     or muse_preamble_changed or muse_first_changed or crouton_goal_changed):
