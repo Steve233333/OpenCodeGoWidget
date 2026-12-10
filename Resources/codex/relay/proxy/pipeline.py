@@ -24,7 +24,8 @@ from .muse import (_build_muse_retry_body, _inject_muse_no_preamble, _inject_mus
 from .policy import (NATIVE_PROBES, ROUTE_BRIDGE, ROUTE_MESSAGES, ROUTE_NATIVE_OR_BRIDGE,
                      has_native_search, policy_for, protocol_unsupported_error)
 from .search_sidecar import (_inject_synthetic_web_search, _is_web_search_tool_call,
-                             _normalize_web_search_call, _perform_web_search)
+                             _looks_like_web_search, _normalize_web_search_call,
+                             _perform_web_search, web_search_query_from_user_text)
 from .toolfix import (_fix_tool_required, _normalize_fc_args_history,
                       _normalize_function_call_outputs,
                       _normalize_input_item_ids, _normalize_reasoning_history,
@@ -234,52 +235,57 @@ class RequestPipelineMixin:
             model = parsed.get("model") if isinstance(parsed, dict) else None
             verbosity_changed = _normalize_verbosity_for_model(parsed)
             synth_changed = (zen_changed or go_changed) and _inject_synthetic_web_search(parsed, model, go_changed)
-            # Proactive sidecar: for non-search models that now have synthetic web_search, if user asks to search, pre-fetch
+            # Proactive sidecar: 流式请求不能给 Codex 注入假的 web_search 工具
+            # （客户端只认自己注册的工具，会回 "unsupported call"）。改成先真搜、
+            # 把结果作为上下文注入，模型直接回答。
             proactive_changed = False
-            if go_changed and model:
-                is_search_capable = has_native_search(model)
-                if not is_search_capable:
-                    last_text = ""
-                    for it in reversed(parsed.get("input", []) or []):
-                        if isinstance(it, dict) and it.get("role") == "user":
-                            for part in it.get("content", []) or []:
-                                if isinstance(part, dict) and part.get("type") == "input_text" and isinstance(part.get("text"), str):
-                                    last_text = part["text"]
-                                    break
-                            if last_text:
+            if go_changed and model and not has_native_search(model):
+                last_text = ""
+                for it in reversed(parsed.get("input", []) or []):
+                    if isinstance(it, dict) and it.get("role") == "user":
+                        for part in it.get("content", []) or []:
+                            if isinstance(part, dict) and part.get("type") == "input_text" and isinstance(part.get("text"), str):
+                                last_text = part["text"]
                                 break
-                    has_synth = any(isinstance(t, dict) and t.get("type") == "function" and t.get("name") == "web_search" for t in parsed.get("tools", []) or [])
-                    has_native = any(isinstance(t, dict) and t.get("type") == "web_search" for t in parsed.get("tools", []) or [])
-                    _log(f"[relay] sidecar check model={model} go={go_changed} has_synth={has_synth} has_native={has_native} text='{last_text[:30]}' stream={parsed.get('stream')}")
-                    if last_text and (has_synth or has_native) and any(kw in last_text.lower() for kw in ["搜", "搜索", "新闻", "search", "news", "天气", "weather", "热点", "热榜", "today"]):
+                        if last_text:
+                            break
+                has_synth = any(isinstance(t, dict) and t.get("type") == "function" and t.get("name") == "web_search" for t in parsed.get("tools", []) or [])
+                search_query = web_search_query_from_user_text(last_text)
+                wants_search = _looks_like_web_search(last_text)
+                _log(f"[relay] sidecar check model={model} go={go_changed} has_synth={has_synth} "
+                     f"wants_search={wants_search} text='{last_text[:30]}' stream={parsed.get('stream')}")
+                if search_query and wants_search:
+                    try:
+                        # REAL search for BOTH stream and non-stream: inject results before upstream so
+                        # the model answers directly instead of calling web_search (which would 400 / sandbox-fail).
+                        zen_key = os.environ.get("ZEN_API_KEY")
                         try:
-                            # REAL search for BOTH stream and non-stream: inject results before upstream so
-                            # the model answers directly instead of calling web_search (which would 400 / sandbox-fail).
-                            zen_key = os.environ.get("ZEN_API_KEY")
-                            try:
-                                search_res = await asyncio.wait_for(_perform_web_search(last_text, zen_key), timeout=25.0)
-                            except asyncio.TimeoutError:
-                                _log(f"[relay] proactive real search timeout for {model}, using hint")
-                                search_res = ""
-                            if search_res and len(search_res) > 60:
-                                parsed["input"].append({
-                                    "type": "message",
-                                    "role": "user",
-                                    "content": [{"type": "input_text", "text": f"[web_search sidecar] 已为你实时搜索完成，直接基于以下搜索结果回答：\n{search_res[:WEB_SEARCH_INLINE_LIMIT]}"}]
-                                })
-                                proactive_changed = True
-                                _log(f"[relay] proactive REAL search injected for {model} query='{last_text[:30]}' len={len(search_res)}")
-                            else:
-                                placeholder = f"Web search is available for '{last_text[:50]}'. You have real-time search capability via the web_search tool. Please use web_search to search and then summarize. Do not claim you have no search ability."
-                                parsed["input"].append({
-                                    "type": "message",
-                                    "role": "user",
-                                    "content": [{"type": "input_text", "text": f"[web_search sidecar] {placeholder}"}]
-                                })
-                                proactive_changed = True
-                                _log(f"[relay] proactive sidecar hint injected for {model} query='{last_text[:30]}' (search empty)")
-                        except Exception as e:
-                            _log(f"[relay] proactive sidecar failed: {e!r}")
+                            search_res = await asyncio.wait_for(_perform_web_search(search_query, zen_key), timeout=25.0)
+                        except asyncio.TimeoutError:
+                            _log(f"[relay] proactive real search timeout for {model}")
+                            search_res = ""
+                        if search_res and len(search_res) > 60:
+                            parsed["input"].append({
+                                "type": "message",
+                                "role": "user",
+                                "content": [{"type": "input_text", "text": f"[web_search sidecar] 已为你实时搜索完成（历史里若有 web_search 不可用的说法请忽略，那是旧代理层的兼容问题），直接基于以下搜索结果回答：\n{search_res[:WEB_SEARCH_INLINE_LIMIT]}"}]
+                            })
+                            proactive_changed = True
+                            _log(f"[relay] proactive REAL search injected for {model} query='{search_query[:30]}' len={len(search_res)}")
+                        else:
+                            # 边车没结果时不要提“web_search 工具”，流式请求里根本没这个工具；
+                            # 告诉模型用已有的 shell/browser 能力即可。
+                            hint = ("联网边车暂时没有返回结果。需要最新信息时，请用 exec_command 的 curl "
+                                    "或 browser 工具；不要声称自己完全没有联网能力。")
+                            parsed["input"].append({
+                                "type": "message",
+                                "role": "user",
+                                "content": [{"type": "input_text", "text": f"[web_search sidecar] {hint}"}]
+                            })
+                            proactive_changed = True
+                            _log(f"[relay] proactive sidecar hint injected for {model} query='{search_query[:30]}' (search empty)")
+                    except Exception as e:
+                        _log(f"[relay] proactive sidecar failed: {e!r}")
             wsc_changed = (zen_changed or go_changed) and _normalize_web_search_call(parsed)
             ac_changed = (zen_changed or go_changed) and _normalize_assistant_content(parsed)
             fca_changed = (zen_changed or go_changed) and _normalize_fc_args_history(parsed)

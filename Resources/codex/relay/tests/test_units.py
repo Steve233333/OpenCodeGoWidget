@@ -858,6 +858,34 @@ def test_tool_output_string_untouched():
     assert parsed["input"][0]["output"] == "ok"
 
 
+def test_streaming_request_skips_fake_web_search_tool():
+    """流式请求不能注入 web_search：Codex 客户端没有这个执行器。"""
+    parsed = {"stream": True, "tools": [{"type": "function", "name": "shell"}]}
+    assert vp._inject_synthetic_web_search(parsed, "subq-savant-1.4-free", go_route=True) is False
+    names = [t.get("name") for t in parsed["tools"] if isinstance(t, dict)]
+    assert "web_search" not in names, parsed["tools"]
+
+
+def test_nonstream_request_gets_fake_web_search_tool():
+    parsed = {"stream": False, "tools": [{"type": "function", "name": "shell"}]}
+    assert vp._inject_synthetic_web_search(parsed, "subq-savant-1.4-free", go_route=True) is True
+    assert any(t.get("name") == "web_search" for t in parsed["tools"] if isinstance(t, dict))
+
+
+def test_web_search_intent_heuristic():
+    assert vp._looks_like_web_search("查一下这个模拟人唱歌的项目是什么啊，怎么搞")
+    assert vp._looks_like_web_search("今天上海天气怎么样")
+    assert vp._looks_like_web_search("search the web for pink trombone")
+    assert not vp._looks_like_web_search("查一下这个项目里的函数在哪")
+    assert not vp._looks_like_web_search("帮我改一下这段代码")
+
+
+def test_web_search_query_strips_attachment_preamble():
+    text = ("# Files mentioned by the user:\n\n## a.png: /tmp/a.png\n\n"
+            "## My request:\n查一下这个项目")
+    assert vp.web_search_query_from_user_text(text) == "查一下这个项目"
+
+
 for name, fn in list(globals().items()):
     if name.startswith("t_") or name.startswith("test_"):
         check(name, fn)

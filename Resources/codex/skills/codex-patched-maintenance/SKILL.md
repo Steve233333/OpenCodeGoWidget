@@ -838,3 +838,48 @@ PY
 复现/验收：向本地 relay 发一条 `output` 为数组的最小请求，应返回 200，并在
 `relay.err.log` 看到
 `moved non-string tool output (view_image) into a user image message for zen/go`。
+
+### 42. 模型说「网页搜索工具不可用」：假 `web_search` 漏给客户端（2026-12-10，1.1.11.108）
+
+症状：模型回复「这个环境里网页搜索工具不可用，我改用命令行直接查 GitHub」。
+会话 rollout 里能看到连续的：
+
+```json
+{"type":"function_call","name":"web_search","arguments":"{\"query\":\"...\"}"}
+{"type":"function_call_output","output":"unsupported call: web_search"}
+```
+
+根因不是模型不会搜，也不是网络问题：
+
+1. relay 给没有原生搜索的 Go 模型注入了合成的 `web_search` **函数**
+   （`_inject_synthetic_web_search`）；
+2. Codex 客户端只执行自己注册过的工具，没有 `web_search` 执行器；
+3. relay 的边车只处理**非流式 JSON**（`pipeline.py` 里 `application/json`
+   分支），而桌面端默认 `stream=true`，调用直接漏到客户端 → `unsupported call`；
+4. 模型据此判断搜索不可用，改用 `exec_command` + `curl`。
+
+判断方法：relay 日志里同时出现
+`injected synthetic web_search ...` 和 `sidecar check ... stream=True`，但
+**没有** `sidecar web_search detected`，就是这条路径。
+
+修法（1.1.11.108）：
+
+- `_inject_synthetic_web_search` 对流式请求直接返回 `False`，不再注入；
+  非流式保留（那条路径的边车仍有效）；
+- 主动预搜不再依赖合成工具是否存在，改为看用户文本的联网意图：
+  `_looks_like_web_search`（强信号：搜索/新闻/天气/GitHub/开源/官网…；
+  弱信号：查一下/项目/怎么搞…，两个以上且没有本地代码词才触发）；
+- `web_search_query_from_user_text` 从 Codex 的附件前言里取
+  `## My request:` 之后的真实问题，避免拿「# Files mentioned by the user」去搜；
+- 搜索结果加 5 分钟内存缓存，Agent 一轮多次工具调用不会重复打 Exa；
+- 搜不到时提示用 `exec_command` 的 `curl` 或 browser，不再提不存在的工具。
+
+验收：直接向本机 relay 发一条 `stream=true`、`tools=[]` 的请求：
+
+```bash
+# 日志应出现 wants_search=True + proactive REAL search injected，
+# 且不应出现 injected synthetic web_search
+```
+
+实测同一句「查一下这个模拟人唱歌的项目是什么啊，怎么搞」返回 DiffSinger /
+so-vits-svc 的真实结果，模型直接给出完整回答，没有 `unsupported call`。

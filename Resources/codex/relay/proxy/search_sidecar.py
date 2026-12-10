@@ -7,6 +7,7 @@ import json
 import os
 import pathlib   # 2026-09-23 Phase 3：原单体文件漏了这行（被 except: pass 吞成静默失败）
 import re
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -261,13 +262,64 @@ def web_search_result_placeholder(query):
             '其结果已用于当时的回答。如需这些信息，请重新调用 web_search。）')
 
 
-def _inject_synthetic_web_search(parsed, model=None, go_route=False):
-    """Inject synthetic web_search for all non-search Go models (无条件).
+_WEB_SEARCH_STRONG = (
+    "搜索", "搜一下", "搜搜", "搜下", "联网", "上网", "网上查", "网页", "网站",
+    "web search", "search the web", "google", "百度", "bing",
+    "新闻", "最新消息", "热点", "热榜", "天气", "股价", "汇率",
+    "github", "开源项目", "官网", "b站", "bilibili", "youtube",
+    "arxiv",
+)
+_WEB_SEARCH_WEAK = (
+    "查一下", "查查", "查询", "找一下", "帮我找", "是什么", "怎么搞",
+    "项目", "资料", "了解", "介绍",
+)
+_LOCAL_CODE_HINTS = (
+    "当前目录", "这个仓库", "本仓库", "代码", "函数", "文件", "报错", "编译",
+    "测试", "日志", "配置", "class ", "def ", "src/", "./", "~/",
+)
 
-    接受后所有 mimo/glm/qwen/kimi 等都能通过 web_search 边车真搜
-    （Exa/Parallel hosted MCP 优先，deepseek 兜底），不再依赖 Codex 是否下发了原生 web_search。
+
+def _looks_like_web_search(text):
+    """Heuristic: is this user turn asking for something from the web?
+
+    The relay cannot expose a fake `web_search` tool to the desktop client in
+    streaming mode: Codex does not have that executor and answers
+    "unsupported call: web_search".  Instead we pre-fetch results and inject
+    them.  Strong signals always fire; weak signals need two hits and no local
+    code hints, so "查一下这个项目里的函数" stays local while "查一下这个项目
+    是什么" goes to the web.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return False
+    low = text.lower()
+    if any(k in low for k in _WEB_SEARCH_STRONG):
+        return True
+    if any(k in low for k in _LOCAL_CODE_HINTS):
+        return False
+    return sum(1 for k in _WEB_SEARCH_WEAK if k in low) >= 2
+
+
+def web_search_query_from_user_text(text):
+    """Strip Codex's attachment preamble and keep the actual request."""
+    if not isinstance(text, str):
+        return ""
+    marker = "## My request:"
+    if marker in text:
+        text = text.split(marker, 1)[1]
+    return text.strip()[:300]
+
+
+def _inject_synthetic_web_search(parsed, model=None, go_route=False):
+    """Inject synthetic web_search for all non-search Go models (non-stream).
+
+    非流式请求里 Codex 会把这个 function_call 交给 relay 的边车，relay 真搜后
+    合成结果；流式请求则不同 —— 客户端只认自己注册过的工具，收到
+    `web_search` 只会回 "unsupported call: web_search"。所以流式不注入，
+    改走 proactive 预搜（见 pipeline），让模型直接拿到结果。
     """
     if not go_route or not isinstance(model, str):
+        return False
+    if parsed.get("stream"):
         return False
     # 2026-09-23：这一句以前是手写前缀名单（4 处重复），现在只问策略层。
     if has_native_search(model):
@@ -300,7 +352,35 @@ def _inject_synthetic_web_search(parsed, model=None, go_route=False):
     return True
 
 
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_TTL = 300
+_SEARCH_CACHE_MAX = 64
+
+
 async def _perform_web_search(query, zen_key=None):
+    """给无原生搜索模型提供干净结果（带 5 分钟缓存）。
+
+    Agent 一轮里会为每个工具调用重发整段历史；proactive 预搜如果不缓存，
+    同一次提问会在每一轮都重新打 Exa，慢且浪费额度。
+    """
+    key = (query or "").strip().lower()[:300]
+    now = time.time()
+    hit = _SEARCH_CACHE.get(key)
+    if hit and now - hit[0] < _SEARCH_CACHE_TTL:
+        _log(f"[relay] web search cache hit query='{query[:30]}'")
+        return hit[1]
+    result = await _perform_web_search_live(query, zen_key)
+    usable = (isinstance(result, str) and len(result) > 60
+              and not result.startswith("Search failed")
+              and not result.startswith("Search for"))
+    if key and usable:
+        if len(_SEARCH_CACHE) >= _SEARCH_CACHE_MAX:
+            _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)), None)
+        _SEARCH_CACHE[key] = (now, result)
+    return result
+
+
+async def _perform_web_search_live(query, zen_key=None):
     """给无原生搜索模型提供干净结果：Exa/Parallel 优先，deepseek 兜底。"""
     try:
         hosted, provider, hosted_error = await asyncio.to_thread(_search_mcp_sync, query)
