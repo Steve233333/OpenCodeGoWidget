@@ -794,3 +794,47 @@ return{status:"ready",placement:null}
 
 
 
+
+### 41. 查看图片后 400：`input/N/output` 校验失败（2026-12-10，1.1.11.107）
+
+症状：模型调用 `view_image` 看完截图后，下一轮在聊天里直接显示
+
+```text
+Validation failed: input/14/output: must be string; input/14/output: must be array:
+input/14/output: must match a schema in anyOf
+```
+
+回合中断，模型没拿到图片。和 asar 补丁无关，换哪个 Go 模型都会中。
+
+根因：Codex 的 `view_image` 把截图作为**内容数组**回填：
+
+```json
+{"type":"function_call_output","call_id":"call_x","output":[
+  {"type":"input_image","image_url":"data:image/png;base64,...","detail":"high"}]}
+```
+
+这是新版 Responses 的写法；OpenCode Zen/Go 网关的校验器只接受
+`function_call_output.output` 为**字符串**，请求在模型运行前就被 400 拒绝。
+`input/N` 的 N 正好是会话 rollout 里该条 `function_call_output` 的索引，
+可直接对上：
+
+```bash
+python3 - "$HOME/.codex-deepseek/sessions/.../rollout-*.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+items = [r['payload'] for r in rows if r.get('type') == 'response_item']
+print([(i, p['type'], type(p.get('output')).__name__) for i, p in enumerate(items)])
+PY
+```
+
+修法：`proxy/toolfix.py::_normalize_function_call_outputs`，在
+`pipeline.py` 里只对 zen/go 路由调用：
+
+1. 数组里的文本部分合并成字符串；
+2. `input_image` 原样挪到紧随其后的一条 `user` 消息（`input_image` 内容），
+   网关实测接受，模型仍然看得到图；
+3. 字符串输出完全不动，官方 GPT 路由不受影响。
+
+复现/验收：向本地 relay 发一条 `output` 为数组的最小请求，应返回 200，并在
+`relay.err.log` 看到
+`moved non-string tool output (view_image) into a user image message for zen/go`。

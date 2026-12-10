@@ -828,6 +828,36 @@ def test_colon_prefix_streams_once_disambiguated():
     assert tr.on_finish("stop", None)
 
 
+def test_tool_output_image_array_becomes_user_message():
+    """view_image 的数组输出要拆成字符串 + 图片消息，Go 网关才收。"""
+    parsed = {"input": [
+        {"type": "function_call", "call_id": "c1", "name": "view_image",
+         "arguments": "{\"path\":\"/tmp/x.png\"}"},
+        {"type": "function_call_output", "call_id": "c1", "output": [
+            {"type": "input_image", "image_url": "data:image/png;base64,AAA", "detail": "high"}]},
+    ]}
+    assert vp._normalize_function_call_outputs(parsed) is True
+    assert len(parsed["input"]) == 3
+    fco, msg = parsed["input"][1], parsed["input"][2]
+    assert isinstance(fco["output"], str) and "image attached" in fco["output"], fco
+    assert msg == {"type": "message", "role": "user", "content": [
+        {"type": "input_image", "image_url": "data:image/png;base64,AAA", "detail": "high"}]}, msg
+
+
+def test_tool_output_text_array_joined_no_message():
+    parsed = {"input": [{"type": "custom_tool_call_output", "call_id": "c1", "output": [
+        {"type": "input_text", "text": "line1"}, {"type": "input_text", "text": "line2"}]}]}
+    assert vp._normalize_function_call_outputs(parsed) is True
+    assert parsed["input"] == [{"type": "custom_tool_call_output", "call_id": "c1",
+                                "output": "line1\nline2"}], parsed
+
+
+def test_tool_output_string_untouched():
+    parsed = {"input": [{"type": "function_call_output", "call_id": "c1", "output": "ok"}]}
+    assert vp._normalize_function_call_outputs(parsed) is False
+    assert parsed["input"][0]["output"] == "ok"
+
+
 for name, fn in list(globals().items()):
     if name.startswith("t_") or name.startswith("test_"):
         check(name, fn)

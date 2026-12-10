@@ -2,6 +2,33 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.107 — 修复查看图片后请求 400（`input/N/output` 校验失败）
+
+**现象**：让 Codex 看一张截图（`view_image`）后，下一轮直接报
+
+```text
+Validation failed: input/14/output: must be string; input/14/output: must be array:
+input/14/output: must match a schema in anyOf
+```
+
+整个回合中断，模型没有拿到图片，也无法继续回答。
+
+**根因**：Codex 的 `view_image` 把截图作为**内容数组**回填到
+`function_call_output.output`（`[{type: "input_image", image_url: "data:..."}]`），
+这是新版 Responses 的写法；但 OpenCode Zen/Go 网关的校验器只接受**字符串**，
+请求在进入模型之前就被 400 拒绝。`input/14` 正好对应会话里的那条
+`view_image` 结果。
+
+**修法**：relay 在发往 zen/go 前做一层等价改写：
+
+- `function_call_output` / `custom_tool_call_output` 的数组输出合并成字符串；
+- 图片部分挪到紧随其后的一条 `user` 消息（`input_image`），网关实测接受；
+- 字符串输出原样不动；只在 zen/go 路由执行。
+
+这样模型仍然能看到截图，历史也能正常重放；已失败的会话点重试即可恢复。
+
+版本 **1.1.11.107**。
+
 ### v1.1.11.106 — 修正 Step 5「限时加量」误标为限免
 
 **现象**：Go 配额图把 Step 5 的 `Limited time` 备注显示成「限免」，看起来像

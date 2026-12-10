@@ -197,6 +197,79 @@ def _normalize_fc_args_history(parsed):
     return changed
 
 
+def _normalize_function_call_outputs(parsed):
+    """Turn non-string tool outputs into the string the Go/Zen gateway accepts.
+
+    Codex's `view_image` returns its screenshot as a modern Responses content
+    array (`function_call_output.output = [{type: input_image, ...}]`).  The
+    opencode.ai Go/Zen validator only accepts a plain string there, so replaying
+    the history dies before the model runs:
+
+        Validation failed: input/14/output: must be string; ...
+
+    Dropping the image would make the model blind, so keep the text in the
+    output and move image parts into a synthetic user message right after the
+    tool result.  That is the same shape a user-attached screenshot uses, which
+    the gateway accepts.  Only zen/go routes call this; strings pass untouched.
+    """
+    if not isinstance(parsed, dict):
+        return False
+    input_items = parsed.get("input")
+    if not isinstance(input_items, list):
+        return False
+    changed = False
+    out = []
+    for item in input_items:
+        if (not isinstance(item, dict)
+                or item.get("type") not in ("function_call_output", "custom_tool_call_output")
+                or isinstance(item.get("output"), str)):
+            out.append(item)
+            continue
+        output = item.get("output")
+        parts = output if isinstance(output, list) else [output]
+        texts, images, skipped = [], [], []
+        for part in parts:
+            if isinstance(part, str):
+                texts.append(part)
+                continue
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            if ptype in ("input_text", "output_text", "text"):
+                text = part.get("text")
+                if isinstance(text, str):
+                    texts.append(text)
+            elif ptype in ("input_image", "image_url"):
+                url = part.get("image_url")
+                if isinstance(url, dict):
+                    url = url.get("url")
+                if isinstance(url, str) and url:
+                    kept = {"type": "input_image", "image_url": url}
+                    if isinstance(part.get("detail"), str):
+                        kept["detail"] = part["detail"]
+                    images.append(kept)
+                else:
+                    skipped.append("input_image")
+            else:
+                skipped.append(str(ptype or "unknown"))
+        text = "\n".join(t for t in texts if t).strip()
+        if images:
+            marker = "[image attached in the next message]"
+            text = f"{text}\n{marker}".strip() if text else marker
+        elif skipped and not text:
+            text = "[tool output omitted: unsupported content]"
+        new_item = dict(item)
+        new_item["output"] = text
+        out.append(new_item)
+        if images:
+            out.append({"type": "message", "role": "user", "content": images})
+        changed = True
+    if changed:
+        parsed["input"] = out
+        _log("[relay] moved non-string tool output (view_image) into a user image message for zen/go")
+    return changed
+
+
 def _sanitize_input_ids(parsed):
     """Fix Zen/Go gateway 400 for store=false reasoning expiry.
 
