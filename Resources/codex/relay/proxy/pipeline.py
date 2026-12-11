@@ -30,7 +30,7 @@ from .toolfix import (_drop_call_idless_tool_items, _fix_tool_required,
                       _normalize_fc_args_history,
                       _normalize_function_call_outputs,
                       _normalize_input_item_ids, _normalize_reasoning_history,
-                      _sanitize_input_ids)
+                      _pair_orphan_tool_calls, _sanitize_input_ids)
 
 
 _CROUTON_GOAL_INSTRUCTION = (
@@ -296,6 +296,9 @@ class RequestPipelineMixin:
             # view_image replays its screenshot as a content array; the zen/go
             # validator only accepts function_call_output.output as a string.
             fco_changed = (zen_changed or go_changed) and _normalize_function_call_outputs(parsed)
+            # 用户中途停止会留下没有输出的 function_call；孤立输出也会被拒。
+            # Go/Zen 要求每个 call 都必须有配对的 output。
+            pair_changed = (zen_changed or go_changed) and _pair_orphan_tool_calls(parsed)
             # GPT/official Responses rejects third-party reasoning.content.
             # Normalize for every upstream, including all GPT models and future
             # native models; bridges drop reasoning anyway. Runs before
@@ -330,7 +333,7 @@ class RequestPipelineMixin:
                         reasoning_changed = True
             if (model_changed or zen_changed or go_changed or tools_changed or verbosity_changed
                     or synth_changed or proactive_changed or wsc_changed or ac_changed
-                    or fca_changed or fco_changed or cid_changed or id_changed or reasoning_history_changed
+                    or fca_changed or fco_changed or cid_changed or pair_changed or id_changed or reasoning_history_changed
                     or id_prefix_changed or req_changed or reasoning_changed
                     or muse_schema_changed
                     or muse_preamble_changed or muse_first_changed or crouton_goal_changed):

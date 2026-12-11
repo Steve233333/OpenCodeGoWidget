@@ -953,3 +953,37 @@ Validation failed: input/2044: must have required property 'call_id'
 
 验收（本机直发 relay）：input 里塞一条无 `call_id` 的 `function_call_output`，
 修复前 400 `input/1: must have required property 'call_id'`，修复后 200。
+
+### 45. `Missing function_call_output for call_id ...`（2026-12-11，1.1.11.111）
+
+症状：长会话里切模型后整轮失败：
+
+```text
+Missing function_call_output for call_id 'call_96786e9a7a6149d684c2d8cb'.
+```
+
+反方向也可能出现：
+
+```text
+No matching function call for call_id 'call_xxx'.
+```
+
+根因：用户中途点「停止」时，assistant 已经发出 `function_call`，但工具没执行，
+历史里没有对应的 `function_call_output`。切模型后整段历史重放，Go/Zen 要求
+每个调用必须有配对输出；历史裁剪也可能留下孤立输出。
+
+判断方法：报错带 `call_id`；rollout 里能搜到该 `call_id` 只有 function_call、
+没有 function_call_output（或反过来）。与当前句子无关，重发无效。
+
+修法（`toolfix.py::_pair_orphan_tool_calls`）：
+
+- 没有输出的 `function_call` / `custom_tool_call` / `local_shell_call` /
+  `computer_call`，紧跟着补
+  `{"type":"<x>_output","call_id":...,"output":"Tool call was interrupted before producing output."}`；
+- 没有对应调用的孤立输出删除；
+- 只改上游请求，本地会话不动；
+- 日志：`added missing function_call_output after input/<i>` /
+  `dropped orphan function_call_output at input/<i>`。
+
+验收：分别构造「只有 call」「只有 output」两条请求直发 relay；修复前分别报
+`Missing function_call_output` / `No matching function call`，修复后均 200。

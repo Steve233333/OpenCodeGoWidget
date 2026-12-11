@@ -2,6 +2,40 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.111 — 修复 `Missing function_call_output for call_id ...`
+
+**现象**：模型切到 SubQ 后整轮失败：
+
+```text
+Missing function_call_output for call_id 'call_96786e9a7a6149d684c2d8cb'.
+```
+
+这一轮之前你按过「停止」（用时 1 秒），所以问题不在新模型。
+
+**根因**：用户中途停止时，assistant 可能已经把 `function_call` 发出来了，
+但工具还没来得及执行、结果没写回历史。切模型后整段历史被重放，Go/Zen 要求
+**每个调用必须有配对的输出**，于是整轮被拒。反过来也一样：只剩输出、调用被
+历史裁剪掉时会报 `No matching function call for call_id ...`。
+
+**修法**：
+
+- 扫描回放历史，给没有输出的 `function_call` / `custom_tool_call` /
+  `local_shell_call` / `computer_call` 紧跟着补一条如实的占位输出：
+  `Tool call was interrupted before producing output.`；
+- 找不到对应调用的孤立输出直接从上游请求里删掉；
+- 只改发给上游的请求，本地会话记录不动；
+- 日志记录下标和 `call_id`，例如
+  `added missing function_call_output after input/1 (call_id=...)`。
+
+**验证**：两种历史各构造一条请求直发本机 relay：
+
+- 只有调用没有输出：修复前 `400 Missing function_call_output for call_id ...`，
+  修复后 `200`；
+- 只有输出没有调用：修复前 `400 No matching function call for call_id ...`，
+  修复后 `200`。
+
+版本 **1.1.11.111**。
+
 ### v1.1.11.110 — 修复 `input/N: must have required property 'call_id'`
 
 **现象**：在长任务/目标续跑里回复「继续」时，整轮连续两次失败：

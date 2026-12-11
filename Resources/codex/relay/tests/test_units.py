@@ -828,6 +828,39 @@ def test_colon_prefix_streams_once_disambiguated():
     assert tr.on_finish("stop", None)
 
 
+def test_orphan_call_gets_placeholder_output():
+    """用户中途停止会留下没有输出的调用，必须补占位输出，否则整轮被拒。"""
+    parsed = {"input": [
+        {"type": "function_call", "call_id": "c1", "name": "exec_command",
+         "arguments": "{}"},
+        {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": "继续"}]},
+        {"type": "custom_tool_call", "call_id": "c2", "name": "apply_patch",
+         "input": "*** Begin Patch"},
+    ]}
+    assert vp._pair_orphan_tool_calls(parsed) is True
+    types = [i["type"] for i in parsed["input"]]
+    assert types == ["function_call", "function_call_output", "message",
+                     "custom_tool_call", "custom_tool_call_output"], types
+    assert parsed["input"][1]["call_id"] == "c1" and parsed["input"][1]["output"]
+    assert parsed["input"][4]["call_id"] == "c2"
+    # 幂等
+    assert vp._pair_orphan_tool_calls(parsed) is False
+
+
+def test_orphan_tool_output_dropped():
+    """只剩输出、调用被裁掉时，上游会报 No matching function call。"""
+    parsed = {"input": [
+        {"type": "function_call_output", "call_id": "gone", "output": "stale"},
+        {"type": "function_call", "call_id": "c1", "name": "x", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+    ]}
+    assert vp._pair_orphan_tool_calls(parsed) is True
+    assert [i["type"] for i in parsed["input"]] == [
+        "function_call", "function_call_output"]
+    assert vp._pair_orphan_tool_calls(parsed) is False
+
+
 def test_call_idless_tool_items_dropped():
     """Codex 内部 agent 输出没有 call_id，重放会被 Go/Zen 整轮拒绝。"""
     parsed = {"input": [

@@ -189,6 +189,79 @@ def _coerce_arguments_to_string(args):
     return "{}"
 
 
+# Tool-call item types and their matching output types.
+_CALL_TO_OUTPUT_TYPE = {
+    "function_call": "function_call_output",
+    "custom_tool_call": "custom_tool_call_output",
+    "local_shell_call": "local_shell_call_output",
+    "computer_call": "computer_call_output",
+}
+_OUTPUT_TO_CALL_TYPE = {v: k for k, v in _CALL_TO_OUTPUT_TYPE.items()}
+
+# 用户中途点停止后，调用没有结果；补一条如实的占位输出，保持历史自洽。
+_ORPHAN_CALL_OUTPUT = "Tool call was interrupted before producing output."
+
+
+def _pair_orphan_tool_calls(parsed):
+    """Keep tool calls and outputs paired (2026-12-11).
+
+    Two faults from replayed history, both rejected by Go/Zen:
+
+    * 用户中途停止，assistant 已经发出 `function_call`，但对应的
+      `function_call_output` 从未产生 → `Missing function_call_output for
+      call_id 'call_x'`；
+    * 历史裁剪/桥接把调用丢了，只剩输出 → `No matching function call for
+      call_id 'call_x'`。
+
+    Fix: 给没有输出的调用补一条如实占位输出（紧跟在调用之后），把找不到
+    调用的孤立输出删掉。只在 zen/go 路由调用；成对的历史保持原样。
+    """
+    input_items = parsed.get("input") if isinstance(parsed, dict) else None
+    if not isinstance(input_items, list):
+        return False
+
+    calls = {}      # output_type -> {call_id}
+    outputs = {}    # output_type -> {call_id}
+    for item in input_items:
+        if not isinstance(item, dict):
+            continue
+        itype = item.get("type")
+        call_id = item.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if itype in _CALL_TO_OUTPUT_TYPE:
+            calls.setdefault(_CALL_TO_OUTPUT_TYPE[itype], set()).add(call_id)
+        elif itype in _OUTPUT_TO_CALL_TYPE:
+            outputs.setdefault(itype, set()).add(call_id)
+
+    changed = False
+    kept = []
+    for idx, item in enumerate(input_items):
+        if not isinstance(item, dict):
+            kept.append(item)
+            continue
+        itype = item.get("type")
+        call_id = item.get("call_id")
+        if itype in _OUTPUT_TO_CALL_TYPE and isinstance(call_id, str) and call_id:
+            if call_id not in calls.get(itype, set()):
+                changed = True
+                _log(f"[relay] dropped orphan {itype} at input/{idx} "
+                     f"(call_id={call_id})")
+                continue
+        kept.append(item)
+        if (itype in _CALL_TO_OUTPUT_TYPE and isinstance(call_id, str) and call_id
+                and call_id not in outputs.get(_CALL_TO_OUTPUT_TYPE[itype], set())):
+            out_type = _CALL_TO_OUTPUT_TYPE[itype]
+            kept.append({"type": out_type, "call_id": call_id,
+                         "output": _ORPHAN_CALL_OUTPUT})
+            changed = True
+            _log(f"[relay] added missing {out_type} after input/{idx} "
+                 f"(call_id={call_id})")
+    if changed:
+        input_items[:] = kept
+    return changed
+
+
 # Tool-call item types that require a string call_id in the Responses schema.
 _CALL_ID_REQUIRED_TYPES = frozenset({
     "function_call", "function_call_output",
