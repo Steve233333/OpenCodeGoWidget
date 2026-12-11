@@ -390,8 +390,15 @@ def _normalize_function_call_outputs(parsed):
 
     Dropping the image would make the model blind, so keep the text in the
     output and move image parts into a synthetic user message right after the
-    tool result.  That is the same shape a user-attached screenshot uses, which
-    the gateway accepts.  Only zen/go routes call this; strings pass untouched.
+    whole tool-result group.  That is the same shape a user-attached screenshot
+    uses, which the gateway accepts.  Only zen/go routes call this; strings pass
+    untouched.
+
+    2026-12-11: the message MUST come after the *entire* run of tool outputs.
+    Parallel calls (`call A, call B, call C, out A, out B, out C`) are validated
+    as a group; a user message inserted between `out A` and `out B` makes the
+    gateway stop pairing and answer `Missing function_call_output for call_id
+    'B'`.  So images are buffered and flushed only when the group ends.
     """
     if not isinstance(parsed, dict):
         return False
@@ -400,10 +407,22 @@ def _normalize_function_call_outputs(parsed):
         return False
     changed = False
     out = []
+    pending_images = []
+
+    def flush_images():
+        if pending_images:
+            out.append({"type": "message", "role": "user",
+                        "content": list(pending_images)})
+            pending_images.clear()
+
     for item in input_items:
         if (not isinstance(item, dict)
                 or item.get("type") not in ("function_call_output", "custom_tool_call_output")
                 or isinstance(item.get("output"), str)):
+            # 已转好的输出仍属于同一个工具结果组，不能在这里插图片消息。
+            if not (isinstance(item, dict) and item.get("type") in (
+                    "function_call_output", "custom_tool_call_output")):
+                flush_images()
             out.append(item)
             continue
         output = item.get("output")
@@ -442,9 +461,9 @@ def _normalize_function_call_outputs(parsed):
         new_item = dict(item)
         new_item["output"] = text
         out.append(new_item)
-        if images:
-            out.append({"type": "message", "role": "user", "content": images})
+        pending_images.extend(images)
         changed = True
+    flush_images()
     if changed:
         parsed["input"] = out
         _log("[relay] moved non-string tool output (view_image) into a user image message for zen/go")

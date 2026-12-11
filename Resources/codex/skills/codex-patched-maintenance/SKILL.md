@@ -1012,3 +1012,27 @@ Missing function_call_output for call_id 'call_96786e9a7a6149d684c2d8cb'.
 验收：构造两条同 `call_id` 调用 + 一份输出，修复后 200 且日志出现
 `dropped duplicate function_call`。诊断完记得删掉 env 里的
 `RELAY_DUMP_LAST_REQUEST=1`。
+
+### 47. 合成图片消息拆散并行工具输出组（2026-12-11，1.1.11.113）
+
+症状：`Missing function_call_output for call_id ...` 持续出现，但 relay 日志里
+既没有 `added missing function_call_output`，也没有 `dropped duplicate`——调用和
+输出都在、数量也对。
+
+根因：并行 `view_image` 的历史是「N 个调用 → N 份输出」。Go 网关要求工具输出是
+字符串，relay 会把图片挪进合成用户消息，但**每转一条就插一条**，把连续的输出组
+截断：
+
+```text
+call A,B,C → out A → [图片消息] → out B → [图片消息] → out C → ...
+```
+
+网关按「连续输出组」配对，插进来的消息让 out B/out C 变成孤儿。
+
+判断方法：抓最终请求体（`RELAY_DUMP_LAST_REQUEST=1`），看 `function_call` 与
+`function_call_output` 是否被 `message` 隔开。
+
+修法：图片缓存到整组输出结束后再 flush 成一条消息；只有遇到非输出条目才提前
+flush。实测三种形状直发上游：无插入 200；中间插入消息 400；消息放整组之后 200。
+
+验收：三调用 + 三份图片输出，修复后 200，落盘形状为 `call x3 → output x3 → message`。

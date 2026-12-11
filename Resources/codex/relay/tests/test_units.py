@@ -915,6 +915,27 @@ def test_non_string_arguments_coerced_to_json_string():
     assert vp._normalize_fc_args_history(parsed) is False
 
 
+def test_parallel_image_outputs_group_after_all_results():
+    """并行调用的图片消息必须放在整组输出之后，否则上游只认第一对。"""
+    parsed = {"input": [
+        {"type": "function_call", "call_id": "c1", "name": "view_image",
+         "arguments": "{}"},
+        {"type": "function_call", "call_id": "c2", "name": "view_image",
+         "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1",
+         "output": [{"type": "input_image", "image_url": "data:image/png;base64,AAA"}]},
+        {"type": "function_call_output", "call_id": "c2",
+         "output": [{"type": "input_image", "image_url": "data:image/png;base64,BBB"}]},
+    ]}
+    assert vp._normalize_function_call_outputs(parsed) is True
+    types = [i["type"] for i in parsed["input"]]
+    assert types == ["function_call", "function_call",
+                     "function_call_output", "function_call_output", "message"], types
+    msg = parsed["input"][-1]
+    assert [p["image_url"] for p in msg["content"]] == [
+        "data:image/png;base64,AAA", "data:image/png;base64,BBB"]
+
+
 def test_tool_output_image_array_becomes_user_message():
     """view_image 的数组输出要拆成字符串 + 图片消息，Go 网关才收。"""
     parsed = {"input": [
