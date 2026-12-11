@@ -2,6 +2,37 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.112 — 同一 `call_id` 重复出现导致「Missing function_call_output」
+
+**现象**：1.1.11.111 之后，同一个会话仍然报：
+
+```text
+Missing function_call_output for call_id 'call_96786e9a7a6149d684c2d8cb'.
+```
+
+但会话记录里明明有这条调用对应的输出。
+
+**根因**：线程 fork / 历史重放会把**同一个 `call_id` 的 `function_call`
+写进请求两次**，而输出只有一份。relay 之前用集合判断「这个 id 有没有输出」，
+看到一份就认为全部配对；上游是按出现次数逐条配对，于是第二条报了缺输出。
+所以日志里看不到任何 `added missing function_call_output` —— relay 以为它是
+配好的。
+
+**修法**：
+
+- 配对前先按 `(type, call_id)` 去重，同类型同 id 只保留第一份；
+- 去重后再做「补占位输出 / 删孤立输出」；
+- 日志记录 `dropped duplicate function_call at input/<下标> (call_id=...)`。
+
+**诊断开关**：新增 `RELAY_DUMP_LAST_REQUEST=1`，会把最终发给上游的请求体
+写到 `~/.local/share/agent-relay/last-request.json`，用于定位这类只在特定
+历史里出现的问题。默认关闭，排完即撤。
+
+**验证**：构造同一 `call_id` 两条调用、一份输出的请求直发本机 relay，
+修复后 HTTP 200，日志出现 `dropped duplicate function_call at input/2`。
+
+版本 **1.1.11.112**。
+
 ### v1.1.11.111 — 修复 `Missing function_call_output for call_id ...`
 
 **现象**：模型切到 SubQ 后整轮失败：

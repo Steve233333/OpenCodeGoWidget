@@ -215,10 +215,36 @@ def _pair_orphan_tool_calls(parsed):
 
     Fix: 给没有输出的调用补一条如实占位输出（紧跟在调用之后），把找不到
     调用的孤立输出删掉。只在 zen/go 路由调用；成对的历史保持原样。
+
+    2026-12-11 补充：线程 fork / 历史重放可能把同一个 call_id 的调用塞进来
+    两次，而输出只有一份 —— 集合判断会以为"已配对"，上游却按出现次数配对，
+    仍然报第二条缺输出。所以先去重（同类型同 call_id 只留第一条）。
     """
     input_items = parsed.get("input") if isinstance(parsed, dict) else None
     if not isinstance(input_items, list):
         return False
+
+    changed = False
+
+    # ① 去重：fork/replay 出来的重复 call / output 只保留第一份。
+    seen = set()
+    deduped = []
+    for idx, item in enumerate(input_items):
+        if isinstance(item, dict):
+            itype = item.get("type")
+            call_id = item.get("call_id")
+            if (isinstance(call_id, str) and call_id
+                    and (itype in _CALL_TO_OUTPUT_TYPE or itype in _OUTPUT_TO_CALL_TYPE)):
+                key = (itype, call_id)
+                if key in seen:
+                    changed = True
+                    _log(f"[relay] dropped duplicate {itype} at input/{idx} "
+                         f"(call_id={call_id})")
+                    continue
+                seen.add(key)
+        deduped.append(item)
+    if changed:
+        input_items[:] = deduped
 
     calls = {}      # output_type -> {call_id}
     outputs = {}    # output_type -> {call_id}
@@ -234,7 +260,6 @@ def _pair_orphan_tool_calls(parsed):
         elif itype in _OUTPUT_TO_CALL_TYPE:
             outputs.setdefault(itype, set()).add(call_id)
 
-    changed = False
     kept = []
     for idx, item in enumerate(input_items):
         if not isinstance(item, dict):

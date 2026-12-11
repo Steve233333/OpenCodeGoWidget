@@ -987,3 +987,28 @@ No matching function call for call_id 'call_xxx'.
 
 验收：分别构造「只有 call」「只有 output」两条请求直发 relay；修复前分别报
 `Missing function_call_output` / `No matching function call`，修复后均 200。
+
+### 46. 重复 `call_id` 让配对修复失效（2026-12-11，1.1.11.112）
+
+症状：1.1.11.111 已能给孤立调用补输出，但某个长线程仍稳定报：
+
+```text
+Missing function_call_output for call_id 'call_96786e9a7a6149d684c2d8cb'.
+```
+
+而且 relay 日志里**没有** `added missing function_call_output`。
+
+根因：线程 fork / 历史重放把同一个 `call_id` 的 `function_call` 放进了请求
+两次，输出只有一份。`_pair_orphan_tool_calls` 用集合判断"这个 id 有没有输出"，
+看到一份就认为全部配好；上游按出现次数逐条配对，第二条就报缺输出。
+
+判断方法：错误里的 `call_id` 在 relay 日志中找不到 `added missing`；抓最终
+请求体（`RELAY_DUMP_LAST_REQUEST=1` → `~/.local/share/agent-relay/last-request.json`）
+后统计该 id 出现次数，调用数 > 输出数。
+
+修法：`_pair_orphan_tool_calls` 先按 `(type, call_id)` 去重（保留第一份），
+再做补占位/删孤立；日志 `dropped duplicate function_call at input/<i>`。
+
+验收：构造两条同 `call_id` 调用 + 一份输出，修复后 200 且日志出现
+`dropped duplicate function_call`。诊断完记得删掉 env 里的
+`RELAY_DUMP_LAST_REQUEST=1`。

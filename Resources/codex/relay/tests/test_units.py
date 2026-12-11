@@ -828,6 +828,24 @@ def test_colon_prefix_streams_once_disambiguated():
     assert tr.on_finish("stop", None)
 
 
+def test_duplicate_calls_deduped_before_pairing():
+    """线程 fork 后同一 call_id 可能出现两次，只留第一份，避免上游按次数配对。"""
+    parsed = {"input": [
+        {"type": "function_call", "call_id": "c1", "name": "view_image",
+         "arguments": "{}"},
+        {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": "继续"}]},
+        {"type": "function_call", "call_id": "c1", "name": "view_image",
+         "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+        {"type": "function_call_output", "call_id": "c1", "output": "dup"},
+    ]}
+    assert vp._pair_orphan_tool_calls(parsed) is True
+    types = [i["type"] for i in parsed["input"]]
+    assert types == ["function_call", "message", "function_call_output"], types
+    assert parsed["input"][2]["output"] == "ok"
+
+
 def test_orphan_call_gets_placeholder_output():
     """用户中途停止会留下没有输出的调用，必须补占位输出，否则整轮被拒。"""
     parsed = {"input": [

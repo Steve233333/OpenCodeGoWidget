@@ -18,7 +18,7 @@ from .bodylimit import shed_oversized_history, trim_long_history
 from .bridges_chat import _oc_session_id, _responses_request_to_chat
 from .config import (GO_SUFFIX, GO_UPSTREAM, IO_CHUNK_BYTES, WEB_SEARCH_INLINE_LIMIT,
                      ZEN_SUFFIX, ZEN_UPSTREAM, _clamp_reasoning_effort, _log,
-                     normalize_route_model)
+                     normalize_route_model, relay_env)
 from .muse import (_build_muse_retry_body, _inject_muse_no_preamble, _inject_muse_tool_first,
                    _muse_flag, _sanitize_muse_tool_schemas)
 from .policy import (NATIVE_PROBES, ROUTE_BRIDGE, ROUTE_MESSAGES, ROUTE_NATIVE_OR_BRIDGE,
@@ -350,6 +350,17 @@ class RequestPipelineMixin:
                 trimmed = trim_long_history(parsed, len(body), model)
                 if trimmed is not None:
                     body = trimmed
+                # 2026-12-11 诊断开关：RELAY_DUMP_LAST_REQUEST=1 时把最终请求
+                # 落盘，用来定位上游 "Missing function_call_output" 这类
+                # 只在特定历史里出现的问题。默认关闭。
+                if relay_env("RELAY_DUMP_LAST_REQUEST") == "1":
+                    try:
+                        dump_path = os.path.expanduser(
+                            "~/.local/share/agent-relay/last-request.json")
+                        with open(dump_path, "wb") as fh:
+                            fh.write(bytes(body))
+                    except Exception as exc:
+                        _log(f"[relay] dump last request failed: {exc!r}")
         return body, zen_changed, go_changed
 
     """Proxy 的请求管线（作为 mixin 与 Proxy 组合；方法依赖 Proxy 上的网络/工具方法）。"""
