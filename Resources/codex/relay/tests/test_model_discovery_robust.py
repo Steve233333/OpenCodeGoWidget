@@ -193,13 +193,13 @@ def t_prune_safety_hold():
                  "display_name": "DeepSeek-V4.1-Flash (Go)"},
                 {"slug": "kimi-k2.5-go", "priority": 2, "visibility": "list",
                  "display_name": "Kimi-K2.5 (Go)"},
-                {"slug": "mimo-v2.5-go", "priority": 3, "visibility": "list",
-                 "display_name": "MiMo-V2.5 (Go)"},
+                {"slug": "mimo-v2.6-flash-go", "priority": 3, "visibility": "list",
+                 "display_name": "MiMo-V2.6-Flash (Go)"},
             ]}))
             # 配额页漏了 V4.1，但结构化模型接口仍有 MiMo
-            md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.5"]
+            md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.6-flash"]
             md.fetch_zen_free_ids = lambda timeout=10: []
-            md.fetch_remote_ids = lambda timeout=10: ["mimo-v2.5"]
+            md.fetch_remote_ids = lambda timeout=10: ["mimo-v2.6-flash"]
             md.fetch_upstream_details = lambda: {}
             md.fetch_modelsdev = lambda: {}
             md.LAST_QUOTA_PAGE = md._norm_key("DeepSeek V4.1 Flash 26,000 65,000 130,000")
@@ -207,7 +207,7 @@ def t_prune_safety_hold():
             md.sync(force=True, dry_run=False)
             slugs = [m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]]
             assert "deepseek-v4.1-flash-go" in slugs, f"文档里仍有该模型却被剪: {slugs}"
-            assert "mimo-v2.5-go" in slugs, slugs
+            assert "mimo-v2.6-flash-go" in slugs, slugs
             assert "kimi-k2.5-go" in slugs, f"首次缺席不该当场剪: {slugs}"
             assert "kimi-k2.5" in json.loads(md.PRUNE_PENDING_FILE.read_text()), "缺席未记账"
             # 第二轮：宽限期已过（把 kimi 首次缺席时间改成 epoch 0）才真剪
@@ -470,6 +470,18 @@ def t_retired_free_and_paid_replacements_migrated():
     assert "step-5-go" in slugs, slugs
     assert "space-bunny-free-go" not in slugs, slugs
 
+def t_confirmed_retired_go_models_removed_immediately():
+    """Long-retired paid Go rows must not restart a fresh 12h grace after a source migration."""
+    retired = [
+        "deepseek-v4-flash", "deepseek-v4-flash-vision-exp", "glm-5.1", "glm-5.2",
+        "grok-4.6", "hy3", "hy4-preview", "kimi-k2.6", "kimi-k2.7-code",
+        "mimo-v2.5", "mimo-v2.5-pro", "minimax-m2.7", "qwen3.6-plus", "qwen3.7-max",
+    ]
+    models = [_catalog_model(name + "-go") for name in retired]
+    renamed, removed = md.migrate_renamed_go_models(models)
+    assert renamed == [], renamed
+    assert set(removed) == {name + "-go" for name in retired}, removed
+    assert models == [], models
 
 # ---------- sync with temp HOME ----------
 
@@ -526,7 +538,7 @@ def t_sync_endpoint_membership_adds_model_missing_from_quota():
     """A chat model present in /v1/models must be added even when console/go lags."""
     with tempfile.TemporaryDirectory() as td:
         saved = _setup_catalog_env(
-            td, [_catalog_model("mimo-v2.5-go")], ["mimo-v2.5"], live=True,
+            td, [_catalog_model("mimo-v2.6-flash-go")], ["mimo-v2.6-flash"], live=True,
         )
         try:
             ember = {
@@ -537,7 +549,7 @@ def t_sync_endpoint_membership_adds_model_missing_from_quota():
             }
             def fake_remote(timeout=10):
                 md.LAST_REMOTE_CATALOG = [ember]
-                return ["mimo-v2.5", "muse-ember-1.1-free"]
+                return ["mimo-v2.6-flash", "muse-ember-1.1-free"]
             md.fetch_remote_ids = fake_remote
             md.fetch_modelsdev = lambda timeout=10: {}
             md.sync(force=True)
@@ -560,15 +572,15 @@ def t_sync_endpoint_failure_keeps_catalog_and_quota_can_bootstrap():
     now = int(time.time())
     with tempfile.TemporaryDirectory() as td:
         saved = _setup_catalog_env(
-            td, [_catalog_model("mimo-v2.5-go")], ["new-model-xyz"], live=True,
-            pending={"mimo-v2.5": now - md.PRUNE_GRACE_SECONDS - 60},
+            td, [_catalog_model("mimo-v2.6-flash-go")], ["new-model-xyz"], live=True,
+            pending={"mimo-v2.6-flash": now - md.PRUNE_GRACE_SECONDS - 60},
         )
         try:
             md.fetch_remote_ids = lambda timeout=10: None
             md.fetch_modelsdev = lambda timeout=10: {}
             md.sync(force=True)
             slugs = {m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]}
-            assert "mimo-v2.5-go" in slugs, f"endpoint failure pruned the last-good model: {slugs}"
+            assert "mimo-v2.6-flash-go" in slugs, f"endpoint failure pruned the last-good model: {slugs}"
             assert "new-model-xyz-go" in slugs, slugs
         finally:
             _restore_catalog_env(saved)
@@ -729,13 +741,13 @@ def t_sync_with_fake_quota():
             md.QUOTA_CACHE_FILE = md.CACHE_DIR / "go_quota_cache.json"
             md.CODEX_HOME.mkdir(parents=True, exist_ok=True)
             # seed with minimal models.json
-            seed = {"models": [{"slug": "mimo-v2.5-go", "priority": 1, "display_name": "x", "description": "", "visibility":"list", "supported_reasoning_levels": [], "default_reasoning_level":"high", "supported_in_api": True}]}
+            seed = {"models": [{"slug": "mimo-v2.6-flash-go", "priority": 1, "display_name": "x", "description": "", "visibility":"list", "supported_reasoning_levels": [], "default_reasoning_level":"high", "supported_in_api": True}]}
             md.MODELS_JSON.write_text(json.dumps(seed))
             # fake quota ids
             orig_fetch_quota = md.fetch_quota_ids
             orig_fetch_zen = md.fetch_zen_free_ids
             orig_fetch_remote = md.fetch_remote_ids
-            md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.5", "glm-5.3", "new-model-xyz"]
+            md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.6-flash", "glm-5.3", "new-model-xyz"]
             md.fetch_zen_free_ids = lambda timeout=10: []
             md.fetch_remote_ids = lambda timeout=10: None
             try:
@@ -774,7 +786,7 @@ def t_sync_quota_failure_no_clobber():
             md.CACHE_DIR.mkdir(parents=True, exist_ok=True)
             md.QUOTA_CACHE_FILE = md.CACHE_DIR / "go_quota_cache.json"
             md.CODEX_HOME.mkdir(parents=True, exist_ok=True)
-            md.MODELS_JSON.write_text(json.dumps({"models": [{"slug":"mimo-v2.5-go","priority":1}]}))
+            md.MODELS_JSON.write_text(json.dumps({"models": [{"slug":"mimo-v2.6-flash-go","priority":1}]}))
             orig_fetch = md.fetch_quota_ids
             orig_zen = md.fetch_zen_free_ids
             orig_remote = md.fetch_remote_ids

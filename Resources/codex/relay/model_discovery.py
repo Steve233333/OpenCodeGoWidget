@@ -237,14 +237,28 @@ GO_MODEL_RENAMES = {
     "gemini-4-argon-contributor": "gemini-4-argon",
 }
 
-# 这些免费条目已从官网目录下架，也没有同血统的付费替代；等 12 小时只会在
-# 选择器里继续暴露必然失败的选项，因此确认下架后直接移除。
+# 这些条目已确认从官网目录长期下架；等 12 小时只会在选择器里继续暴露必然
+# 失败的选项，因此确认下架后直接移除。未来新模型临时缺席仍走 12h grace。
 GO_RETIRED_IDS = {
     "crouton-alpha-free",
     "space-bunny-free",
     "minimax-m3.1-flash-free",
     "step-5-preview-free",
     "cat-jam-free",
+    "deepseek-v4-flash",
+    "deepseek-v4-flash-vision-exp",
+    "glm-5.1",
+    "glm-5.2",
+    "grok-4.6",
+    "hy3",
+    "hy4-preview",
+    "kimi-k2.6",
+    "kimi-k2.7-code",
+    "mimo-v2.5",
+    "mimo-v2.5-pro",
+    "minimax-m2.7",
+    "qwen3.6-plus",
+    "qwen3.7-max",
 }
 
 
@@ -1377,6 +1391,9 @@ def sync(force=False, dry_run=False):
     active_bare = set(ids)
     zen_bare = set(zen_ids)
     pending = _load_prune_pending()
+    for gone_slug in removed_duplicates:
+        if gone_slug.endswith("-go"):
+            pending.pop(gone_slug[:-3], None)
     now = int(time.time())
     to_keep = []
     pruned = []
