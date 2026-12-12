@@ -615,7 +615,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261212.1"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261212.2"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
@@ -632,10 +632,17 @@ grep -qF 'patched_identity_ok()' "$PATCH_SH" \
   && ok "is_patched() 先认独立 bundle id + 启动器，官方原版不会再被误判" \
   || bad "is_patched() 仍可能把官方原版误判成已打补丁"
 grep -qF 'sparkle_defaults_off' "$PATCH_SH" \
-  && grep -qF 'CodexCLI.app/Contents/MacOS/codex' "$PATCH_SH" \
   && grep -qF 'SUAutomaticallyUpdate -bool false' "$PATCH_SH" \
-  && ok "Sparkle 收口覆盖 Info.plist / 用户 defaults / CodexCLI feed / 更新缓存" \
+  && ok "Sparkle 收口覆盖 Info.plist / 用户 defaults / 更新缓存" \
   || bad "Sparkle 收口不全，副本仍可能自升级成官方原版"
+# 2026-12-12 二次事故：Contents/Resources 下的 CodexCLI 不会被 codesign --deep
+# 重签；dd 改它的 appcast 后，内核以 SIGKILL (Code Signature Invalid) 杀掉
+# codex 子进程，桌面端报「无法加载组织设置」。不碰二进制，换入前单独验签。
+grep -qF 'codex-cli/CodexCLI.app' "$PATCH_SH" \
+  && ! grep -qF 'sparkle feed URL disabled in CodexCLI' "$PATCH_SH" \
+  && grep -qF 'nested-signature' "$PATCH_SH" \
+  && ok "不再改 CodexCLI 二进制，换入前单独验嵌套签名" \
+  || bad "CodexCLI 二进制仍被原地改写或缺少嵌套验签"
 grep -qF 'ACTUAL_ID" = "com.steve233.codex-patched"' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
   && ok "安装器用副本实际 Info.plist 核对版本与 bundle id" \
   || bad "安装器仍只信 patch-state.json，可能假报「已同步」"

@@ -1070,3 +1070,29 @@ flush。实测三种形状直发上游：无插入 200；中间插入消息 400�
 修复动作：改完 `patch.sh` 后把 `PATCH_REVISION` 加一，直接跑
 `bash Resources/codex/patch/patch.sh --auto-update` 重建；确认
 `--status` 显示 `(patched)`、版本与官方一致、feed 命中数 0/0、签名验证通过。
+
+### 49. 改 CodexCLI 二进制导致「无法加载组织设置」（2026-12-12，1.1.11.117）
+
+症状：打开副本弹出「无法加载组织设置 / 应用已暂停，等待安全加载组织设置后才能恢复 /
+网络连接、代理或防火墙可能导致无法访问」，点重试无效，但网络其实通。
+
+排查：
+
+1. `find ~/Library/Logs/DiagnosticReports -name 'codex-*.ips' -newermt '-10 minutes'`；
+   若 `termination.namespace = CODESIGNING`、signal 是 `SIGKILL (Code Signature Invalid)`，
+   说明 codex 子进程的签名被改坏了，不是网络问题。
+2. 桌面日志（`~/Library/Logs/com.openai.codex/YYYY/MM/DD/codex-desktop-*.log`）里会有
+   `Desktop startup policy read failed ... phase=policy-read reason=protocol`。
+3. `codesign --verify --strict ~/Applications/ChatGPT-Patched.app/Contents/Resources/codex-cli/CodexCLI.app`
+   会报 `invalid signature (code or signature have been modified)`，而外层
+   `codesign --verify --deep --strict` 仍然通过 —— `--deep` 不覆盖 Resources 下的嵌套 app。
+
+根因：为了堵 Sparkle，把 appcast 地址在 `CodexCLI.app/Contents/MacOS/codex` 里原地 dd
+掉了。该二进制仍是 OpenAI 签名，页面哈希对不上，内核在首次执行到被改页时直接 SIGKILL。
+
+修法：**不要改 CodexCLI 二进制**；Sparkle 收口只做 app.asar + Info.plist
+（SUFeedURL 指向无效域名、三个开关 false）+ 用户 defaults + 清更新缓存。换入前单独
+`codesign --verify --strict` 验 `Resources/codex-cli/CodexCLI.app`，不合法就丢暂存目录。
+
+验收：嵌套 CLI 验签通过、启动后无新的 CODESIGNING 崩溃报告、桌面日志不再出现
+`startup policy read failed`、codex 子进程存活。

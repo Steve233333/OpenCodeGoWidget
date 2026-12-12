@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261212.1"
+PATCH_REVISION="20261212.2"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -343,9 +343,12 @@ build_patched() {
   # same-length RFC-2606 reserved host (always fails DNS) so the in-app
   # "Check for Updates" action can never download a fresh official bundle.
   #
-  # 2026-12-12 事故：同一个 appcast 地址还硬编码在 codex-cli 的 CodexCLI
-  # 二进制里，只改 app.asar 不够 —— 副本仍被自动升级成官方 26.1209。
-  # 两处都换成等长地址；不等长的话 dd 会在原地留下旧 URL 的尾巴。
+  # 2026-12-12 二次事故：有人（我）顺手把同一个地址在 CodexCLI 二进制里也 dd
+  # 掉了。那个二进制在 Contents/Resources 下，`codesign --deep` **不会**把它
+  # 当嵌套代码重签（Authority 还是 OpenAI，但页面哈希已对不上）；启动时内核
+  # 以 SIGKILL (Code Signature Invalid) 杀掉 codex 子进程，桌面端读不到
+  # startup policy，报「无法加载组织设置」。所以这里只改 app.asar，绝不再碰
+  # CodexCLI 二进制；Sparkle 的收口靠 Info.plist + 用户 defaults + 清缓存。
   local feed_old='https://persistent.oaistatic.com/codex-app-prod/appcast.xml'
   local feed_new='https://invalidx.invalid.invalid/codex-app-prod/appcast.xml'
   if [ ${#feed_old} -ne ${#feed_new} ]; then
@@ -364,20 +367,6 @@ build_patched() {
   else
     log "ERROR: sparkle feed URL occurrences=$feed_matches (expected 1), refusing"
     discard_staging "feed-multi"
-  fi
-
-  # CodexCLI 是独立签名的子 app；更新检查里也带同一个 feed 地址。
-  local cli_bin="$STAGING/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-  if [ -f "$cli_bin" ]; then
-    local cli_offs
-    cli_offs=$(grep -aboF "$feed_old" "$cli_bin" 2>/dev/null | cut -d: -f1 || true)
-    if [ -n "$cli_offs" ]; then
-      local cli_off
-      for cli_off in $cli_offs; do
-        printf '%s' "$feed_new" | dd of="$cli_bin" bs=1 seek="$cli_off" count=${#feed_old} conv=notrunc 2>/dev/null
-      done
-      log "sparkle feed URL disabled in CodexCLI binary (offsets: $(echo $cli_offs | tr '\n' ' '))"
-    fi
   fi
 
   # 26.901+: Electron validates per-file asar integrity on every read, using the
@@ -863,6 +852,20 @@ EOF
     discard_staging "verify"
   fi
   log "codesign verify passed"
+
+  # `codesign --deep` 不会把 Contents/Resources 下的嵌套 .app 当代码重签/验签。
+  # 2026-12-12：CodexCLI 二进制被 dd 改坏后，外层 verify 仍然通过；启动时内核
+  # 以 SIGKILL (Code Signature Invalid) 杀掉 codex 子进程，桌面端报「无法加载
+  # 组织设置」。所以这里单独验一遍，签名不合法就不许换入。
+  local nested_app
+  for nested_app in "$STAGING/Contents/Resources/codex-cli/CodexCLI.app"; do
+    [ -d "$nested_app" ] || continue
+    if ! codesign --verify --strict "$nested_app" >> "$LOG" 2>&1; then
+      log "ERROR: nested $(basename "$nested_app") signature invalid (Resources/ not covered by --deep)"
+      discard_staging "nested-signature"
+    fi
+  done
+  log "nested CodexCLI signature verified"
 
   # 换入（原子）：验签通过的新包先占位，再把旧的挪到备份 —— 正式路径上不会出现半成品。
   # 换入前再确认旧副本没在运行（运行中 mv 会把正在跑的程序弄坏）。

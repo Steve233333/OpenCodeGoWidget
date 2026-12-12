@@ -2,6 +2,40 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.117 — 不再改 CodexCLI 二进制，修复「无法加载组织设置」
+
+**现象**：1.1.11.116 修好副本自升级后，打开副本直接弹出：
+
+```text
+无法加载组织设置
+应用已暂停，等待安全加载组织设置后才能恢复。网络连接、代理或防火墙可能导致无法访问。
+```
+
+点「重试」无效，但网络本身是通的（`chatgpt.com` / `api.openai.com` 都能到）。
+
+**根因**：1.1.11.116 为了堵 Sparkle，把 appcast 地址在
+`codex-cli/CodexCLI.app/Contents/MacOS/codex` 里也原地 `dd` 掉了。这个二进制在
+`Contents/Resources/` 下，`codesign --deep` **不会**把它当嵌套代码重签：
+外层 `codesign --verify --deep --strict` 通过，但二进制的页面哈希已经和 OpenAI
+的原签名对不上。桌面端启动时会拉起 codex 子进程读 startup policy，内核直接以
+`SIGKILL (Code Signature Invalid)` 杀掉它：
+
+- 桌面日志：`Desktop startup policy read failed ... phase=policy-read reason=protocol`
+- 崩溃报告：`codex-2026-12-12-154926.ips`，`termination namespace=CODESIGNING`
+
+**修法**：
+
+- 不再改 CodexCLI 二进制；Sparkle 收口只做 `app.asar` + Info.plist + 用户
+  defaults + 清更新缓存；
+- 换入前**单独验** `Contents/Resources/codex-cli/CodexCLI.app` 的签名，
+  `--deep` 覆盖不到的地方也要过，不合法就丢弃暂存目录；
+- 补丁代际升到 `20261212.2`。
+
+**验证**：重建后嵌套 CodexCLI `codesign --verify --strict` 通过；启动副本不再
+生成 `CODESIGNING` 崩溃报告，startup policy 正常读取。
+
+版本 **1.1.11.117**。
+
 ### v1.1.11.116 — 副本自升级成官方原版后，「配置」误判已同步
 
 **现象**：12/12 点「配置（更新）」跑完，最后仍然失败退出：
