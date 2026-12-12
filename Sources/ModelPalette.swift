@@ -101,6 +101,7 @@ enum ModelPalette {
         "claude-haiku-5-5": Color(red: 0.94, green: 0.74, blue: 0.64),
         "muse-spark-1.2-contributor": Color(red: 0.72, green: 0.92, blue: 0.72), // 截图中最高的淡绿
         "muse-spark-1.3-contributor": Color(red: 0.62, green: 0.88, blue: 0.70), // 1.3 略深一档，与 1.2 区分
+        "muse-ember-1.1-free": Color(red: 0.92, green: 0.64, blue: 0.48), // Ember 暖橙
         "qwen3.5-plus": Color(red: 0.75, green: 0.80, blue: 0.95),
         "qwen3.6-plus": Color(red: 0.70, green: 0.78, blue: 0.94),
         "qwen3.7-plus": Color(red: 0.65, green: 0.76, blue: 0.92),

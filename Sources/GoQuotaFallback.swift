@@ -74,5 +74,6 @@ enum GoQuotaFallback {
         free("beam-contributor", "Beam Contributor", note: "Limited regions · Limited time"),
         free("iceman-contributor-free", "Iceman Contributor Free", note: "Limited time"),
         free("subq-savant-1.4-free", "SubQ Savant 1.4 Free", note: "Limited time"),
+        free("muse-ember-1.1-free", "Muse Ember 1.1 Free", note: "Limited time"),
     ]
 }

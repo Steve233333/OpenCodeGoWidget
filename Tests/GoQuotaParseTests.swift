@@ -174,6 +174,35 @@ func testHelpers() {
     check(fallbackStep5?.badge == "限时加量", "兜底 Step 5 标记为限时加量")
 }
 
+func testCatalogSupplement() {
+    print("— 结构化模型目录补免费模型 —")
+    let catalog = """
+    {"data":[
+      {"id":"muse-ember-1.1-free","type":"chat","name":"Muse Ember 1.1 Free",
+       "description":"Muse Ember 1.1 is Meta's efficient reasoning model, free for a limited time"},
+      {"id":"paid-chat","type":"chat","name":"Paid Chat","description":"Paid model"},
+      {"id":"gpt-6-luna-decision","type":"decision","name":"Decision"},
+      {"id":"text-embedding-3-small","type":"embedding","name":"Embedding"}
+    ]}
+    """
+    let extra = GoQuotaRegistry.parseFreeCatalog(data: Data(catalog.utf8))
+    check(extra.count == 1, "只补免费聊天模型（实际 \(extra.count)）")
+    check(extra.first?.slug == "muse-ember-1.1-free", "Muse Ember slug")
+    check(extra.first?.isUnlimited == true, "Muse Ember 进入免费区")
+    check(extra.first?.badge == "限免", "Muse Ember 显示限免")
+
+    let console = [
+        GoQuota(slug: "kimi-k3", displayName: "Kimi K3",
+                requests5hByPlan: ["go": 98], monthlyUSDByPlan: ["go": 15]),
+        GoQuota(slug: "muse-ember-1.1-free", displayName: "Old duplicate",
+                requests5hByPlan: [:], monthlyUSDByPlan: [:]),
+    ]
+    let merged = GoQuotaRegistry.mergeCatalogExtras(console, extra)
+    check(merged.count == 2, "已有 slug 不重复追加")
+    check(merged.first(where: { $0.slug == "muse-ember-1.1-free" })?.displayName == "Old duplicate",
+          "Console 已存在时保留 Console 行")
+}
+
 func testLive() {
     print("— 真实 Console 冒烟（--live）—")
     let sem = DispatchSemaphore(value: 0)
@@ -211,14 +240,35 @@ func testLive() {
     )
 }
 
+func testLiveCatalogSupplement() {
+    print("— 真实模型目录补免费项 —")
+    let sem = DispatchSemaphore(value: 0)
+    var rows: [GoQuota]?
+    Task {
+        rows = await GoQuotaRegistry.fetchRemote()
+        sem.signal()
+    }
+    _ = sem.wait(timeout: .now() + 30)
+    guard let rows else {
+        check(false, "真实 fetchRemote 失败")
+        return
+    }
+    let ember = rows.first(where: { $0.slug == "muse-ember-1.1-free" })
+    check(ember != nil, "真实 fetchRemote 包含 Muse Ember")
+    check(ember?.isUnlimited == true, "Muse Ember 位于免费区")
+    check(ember?.badge == "限免", "Muse Ember 显示限免")
+}
+
 @main
 struct QuotaParseTests {
     static func main() {
         testFixture()
         testGate()
         testHelpers()
+        testCatalogSupplement()
         if CommandLine.arguments.contains("--live") {
             testLive()
+            testLiveCatalogSupplement()
         }
 
         print(failures.isEmpty ? "\n全部通过 ✅" : "\n\(failures.count) 项失败 ❌")

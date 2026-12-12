@@ -94,10 +94,10 @@ struct GoQuota: Codable, Equatable, Identifiable {
 /// 表内同时包含 Go / Go Plus 的 5 小时估算请求和月度美元额度和。
 enum GoQuotaRegistry {
     static let suiteName = PlatformConfig.appGroupID
-    // v4（2026-11-18）：官方从 Docs 静态请求表迁到 Console，Go/Go Plus 分额度。
-    // 升 key 会一次性撤掉历史缓存，避免 GLM-5.3 继续显示旧 1,080 次。
-    static let cacheKey = "go_quotas_json_v4"
-    static let cacheDateKey = "go_quotas_date_v4"
+    // v5（2026-12-12）：Console 只给付费额度；结构化模型接口补上尚未进入
+    // 配额页的限时免费聊天模型（首个案例：Muse Ember 1.1 Free）。
+    static let cacheKey = "go_quotas_json_v5"
+    static let cacheDateKey = "go_quotas_date_v5"
     static let ttl: TimeInterval = 6 * 3600
 
     /// 离线 / 首装快照。联网后由 Console 整表替换。
@@ -105,6 +105,7 @@ enum GoQuotaRegistry {
 
     private static let logger = Logger(subsystem: "com.steve233.opencodego", category: "GoQuota")
     private static let consoleURL = URL(string: "https://opencode.ai/console/go")!
+    private static let catalogURL = URL(string: "https://opencode.ai/zen/go/v1/models")!
 
     // MARK: Cache
 
@@ -135,11 +136,76 @@ enum GoQuotaRegistry {
     // MARK: Remote
 
     static func fetchRemote() async -> [GoQuota]? {
-        if let q = await fetchFrom(url: consoleURL), !q.isEmpty {
-            return q
+        async let quotaTask = fetchFrom(url: consoleURL)
+        async let catalogTask = fetchFreeCatalog()
+        let (quota, extraFree) = await (quotaTask, catalogTask)
+        if let q = quota, !q.isEmpty {
+            let merged = mergeCatalogExtras(q, extraFree)
+            if !extraFree.isEmpty {
+                logger.info("GoQuota catalog supplement \(extraFree.count) free chat model(s)")
+            }
+            return merged
         }
         logger.warning("GoQuota fetchRemote console failed")
         return nil
+    }
+
+    /// Console quota rows are paid-plan truth. `/zen/go/v1/models` can advertise a
+    /// limited-time free chat model before the console table catches up.
+    static func parseFreeCatalog(data: Data) -> [GoQuota] {
+        let root = try? JSONSerialization.jsonObject(with: data)
+        let items: [[String: Any]]
+        if let arr = root as? [[String: Any]] {
+            items = arr
+        } else if let obj = root as? [String: Any] {
+            items = (obj["data"] as? [[String: Any]]) ?? (obj["models"] as? [[String: Any]]) ?? []
+        } else {
+            items = []
+        }
+        var out: [GoQuota] = []
+        var seen = Set<String>()
+        for item in items {
+            guard let slug = (item["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  !slug.isEmpty else { continue }
+            let type = ((item["type"] as? String) ?? "chat").lowercased()
+            guard type == "chat" else { continue }
+            let name = (item["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? slug
+            let description = (item["description"] as? String)?.lowercased() ?? ""
+            let freeMarker = name.lowercased().contains("free") || description.contains("free")
+            guard freeMarker else { continue }
+            guard seen.insert(slug).inserted else { continue }
+            let note: String? = description.contains("limited time") ? "Limited time" : "Free"
+            out.append(GoQuota(
+                slug: slug,
+                displayName: name,
+                requests5hByPlan: [:],
+                monthlyUSDByPlan: [:],
+                note: note
+            ))
+        }
+        return out
+    }
+
+    static func mergeCatalogExtras(_ console: [GoQuota], _ extras: [GoQuota]) -> [GoQuota] {
+        var merged = console
+        var existing = Set(console.map { $0.slug.lowercased() })
+        for model in extras where existing.insert(model.slug.lowercased()).inserted {
+            merged.append(model)
+        }
+        return merged
+    }
+
+    private static func fetchFreeCatalog() async -> [GoQuota] {
+        var req = URLRequest(url: catalogURL)
+        req.timeoutInterval = 15
+        req.setValue("model-discovery/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return []
+        }
+        return parseFreeCatalog(data: data)
     }
 
     private static func fetchFrom(url: URL) async -> [GoQuota]? {

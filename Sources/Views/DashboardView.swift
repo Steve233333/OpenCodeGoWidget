@@ -218,7 +218,14 @@ struct DashboardView: View {
                                     // 图例只列当前窗口真正用过的模型；不要把整个配额目录铺成
                                     // 几十行无效色块。配额表外仍统一折叠为灰色「其他」。
                                     let _ = modelTick
-                                    let allModels = Set<String>(filteredDaily.flatMap { day in
+                                    let windowKeys = ChartWindow.dateKeys(
+                                        dailyCosts: filteredDaily,
+                                        monthlyReset: snap.monthlyReset,
+                                        alignment: chartAlignment)
+                                    let chartDaily = windowKeys.isEmpty
+                                        ? filteredDaily
+                                        : filteredDaily.filter { windowKeys.contains($0.date) }
+                                    let allModels = Set<String>(chartDaily.flatMap { day in
                                         day.entries.compactMap { pair -> String? in
                                             guard pair.value > 0, !pair.key.hasPrefix("(") else { return nil }
                                             return pair.key.lowercased()
