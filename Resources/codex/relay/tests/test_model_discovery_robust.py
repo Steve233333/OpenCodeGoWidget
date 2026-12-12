@@ -168,11 +168,7 @@ def t_quota_nested_markup_row():
             md.LAST_QUOTA_PAGE = orig_page
 
 def t_prune_safety_hold():
-    """解析漏行/单次抓取异常都不许当场删模型：
-
-    1) 文档里还出现的 -> safety-hold（判为解析漏行，永久保留）；
-    2) 第一次缺席的 -> prune-grace（挂起一轮，第二次仍缺席才剪）。
-    """
+    """模型接口连续缺席才剪；接口失败时整个剪枝必须停掉。"""
     with tempfile.TemporaryDirectory() as td:
         home = pathlib.Path(td)
         orig_home = pathlib.Path.home
@@ -200,26 +196,26 @@ def t_prune_safety_hold():
                 {"slug": "mimo-v2.5-go", "priority": 3, "visibility": "list",
                  "display_name": "MiMo-V2.5 (Go)"},
             ]}))
-            # 模拟事故现场：配额表漏了 V4.1 那一行
+            # 配额页漏了 V4.1，但结构化模型接口仍有 MiMo
             md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.5"]
             md.fetch_zen_free_ids = lambda timeout=10: []
-            md.fetch_remote_ids = lambda timeout=10: None
+            md.fetch_remote_ids = lambda timeout=10: ["mimo-v2.5"]
             md.fetch_upstream_details = lambda: {}
             md.fetch_modelsdev = lambda: {}
             md.LAST_QUOTA_PAGE = md._norm_key("DeepSeek V4.1 Flash 26,000 65,000 130,000")
-            # 第一轮：文档里还有的 hold 住；真野的 kimi 进 grace（首次缺席不剪）
+            # 第一轮：kimi/deepseek 都是首次缺席，进入 grace
             md.sync(force=True, dry_run=False)
             slugs = [m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]]
             assert "deepseek-v4.1-flash-go" in slugs, f"文档里仍有该模型却被剪: {slugs}"
             assert "mimo-v2.5-go" in slugs, slugs
             assert "kimi-k2.5-go" in slugs, f"首次缺席不该当场剪: {slugs}"
             assert "kimi-k2.5" in json.loads(md.PRUNE_PENDING_FILE.read_text()), "缺席未记账"
-            # 第二轮：宽限期已过（把首次缺席时间改成 epoch 0）才真剪
+            # 第二轮：宽限期已过（把 kimi 首次缺席时间改成 epoch 0）才真剪
             md.PRUNE_PENDING_FILE.write_text(json.dumps({"kimi-k2.5": 0}))
             md.sync(force=True, dry_run=False)
             slugs = [m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]]
             assert "kimi-k2.5-go" not in slugs, f"连续缺席该剪没剪: {slugs}"
-            assert "deepseek-v4.1-flash-go" in slugs, f"文档里仍有该模型却被剪: {slugs}"
+            assert "deepseek-v4.1-flash-go" in slugs, f"首次缺席不该在第二轮前被剪: {slugs}"
         finally:
             pathlib.Path.home = orig_home
             for k, v in orig_vals.items():
@@ -279,6 +275,39 @@ def t_fetch_remote_malformed_json():
     finally:
         md.urllib.request.build_opener = orig
 
+def t_fetch_remote_filters_non_chat_and_keeps_metadata():
+    """Chat membership comes from the structured endpoint; decision/embedding rows never enter Codex."""
+    raw = {"data": [
+        {"id": "muse-ember-1.1-free", "type": "chat", "name": "Muse Ember 1.1 Free",
+         "limit": {"context": 1048576},
+         "capabilities": {"reasoning": {"effort": ["minimal", "low", "medium", "high", "xhigh", "max"]}},
+         "modalities": {"input": ["text", "image/png"]}},
+        {"id": "gpt-6-luna-decision", "type": "decision", "name": "GPT-6 Luna Decision"},
+        {"id": "text-embedding-3-small", "type": "embedding", "name": "Embedding"},
+        {"id": "legacy-chat-without-type", "name": "Legacy"},
+    ]}
+    orig = md.urllib.request.build_opener
+    def fake_opener(*a, **kw):
+        class Op:
+            def open(self, req, timeout=10):
+                class R:
+                    def __enter__(self): return self
+                    def __exit__(self, *a): pass
+                    def read(self): return json.dumps(raw).encode()
+                return R()
+        return Op()
+    md.urllib.request.build_opener = fake_opener
+    try:
+        ids = md.fetch_remote_ids(timeout=2)
+        assert ids == ["muse-ember-1.1-free", "legacy-chat-without-type"], ids
+        assert md.LAST_REMOTE_CATALOG[0]["name"] == "Muse Ember 1.1 Free"
+        meta = md.remote_metadata_map({}, md.LAST_REMOTE_CATALOG)["muse-ember-1.1-free"]
+        assert meta[0] == 1048576 and meta[1] == ["low", "medium", "high", "xhigh", "max"], meta
+        assert meta[2] == {"input": ["text", "image"]}, meta
+    finally:
+        md.urllib.request.build_opener = orig
+        md.LAST_REMOTE_CATALOG = []
+
 # ---------- display -> id normalization ----------
 
 def t_norm_display_fuzz():
@@ -320,8 +349,7 @@ def t_find_template_fallback():
 
 def t_hy4_flash_metadata():
     """Hy4 Flash 是 text+image、1,048,576、none/high，不能被 generic MiMo 模板带成 audio。"""
-    j = md.load_models_json()
-    models = j.get("models", [])
+    models = [_catalog_model("hy4-preview-go")]
     tmpl = md.find_template(models, "hy4-flash")
     assert tmpl and tmpl.get("slug") == "hy4-preview-go", tmpl and tmpl.get("slug")
     assert md.INPUT_MODALITY_OVERRIDES["hy4-flash"] == ["text", "image"]
@@ -460,7 +488,7 @@ def _setup_catalog_env(td, models, quota_ids, live=True, pending=None):
         "CODEX_HOME", "MODELS_JSON", "CACHE_DIR", "CACHE_FILE", "QUOTA_CACHE_FILE",
         "ZEN_CACHE_FILE", "MODELSDEV_CACHE", "UPSTREAM_CACHE", "PRUNE_PENDING_FILE",
         "REASONING_REGISTRY", "REASONING_OVERRIDES", "LAST_QUOTA_PAGE",
-        "LAST_QUOTA_FETCH_VALID", "fetch_quota_ids", "fetch_remote_ids",
+        "LAST_QUOTA_FETCH_VALID", "LAST_REMOTE_CATALOG", "fetch_quota_ids", "fetch_remote_ids",
         "fetch_zen_free_ids", "fetch_upstream_details", "fetch_modelsdev")}
     md.CODEX_HOME = codex_home
     md.MODELS_JSON = codex_home / "models.json"
@@ -475,6 +503,7 @@ def _setup_catalog_env(td, models, quota_ids, live=True, pending=None):
     md.REASONING_OVERRIDES = cache / "reasoning_overrides.json"
     md.LAST_QUOTA_PAGE = ""
     md.LAST_QUOTA_FETCH_VALID = bool(live)
+    md.LAST_REMOTE_CATALOG = []
     md.fetch_quota_ids = lambda timeout=10: list(quota_ids or []) if live else None
     md.fetch_remote_ids = lambda timeout=10: []
     md.fetch_zen_free_ids = lambda timeout=10: []
@@ -493,6 +522,70 @@ def _catalog_model(slug):
             "supported_reasoning_levels": [{"effort": "high", "description": "high"}],
             "default_reasoning_level": "high", "input_modalities": ["text"]}
 
+def t_sync_endpoint_membership_adds_model_missing_from_quota():
+    """A chat model present in /v1/models must be added even when console/go lags."""
+    with tempfile.TemporaryDirectory() as td:
+        saved = _setup_catalog_env(
+            td, [_catalog_model("mimo-v2.5-go")], ["mimo-v2.5"], live=True,
+        )
+        try:
+            ember = {
+                "id": "muse-ember-1.1-free", "type": "chat",
+                "name": "Muse Ember 1.1 Free", "limit": {"context": 1048576},
+                "capabilities": {"reasoning": {"effort": ["low", "medium", "high", "xhigh", "max"]}},
+                "modalities": {"input": ["text", "image/png", "application/pdf"]},
+            }
+            def fake_remote(timeout=10):
+                md.LAST_REMOTE_CATALOG = [ember]
+                return ["mimo-v2.5", "muse-ember-1.1-free"]
+            md.fetch_remote_ids = fake_remote
+            md.fetch_modelsdev = lambda timeout=10: {}
+            md.sync(force=True)
+
+            out = {m["slug"]: m for m in json.loads(md.MODELS_JSON.read_text())["models"]}
+            assert "muse-ember-1.1-free-go" in out, out.keys()
+            ember_entry = out["muse-ember-1.1-free-go"]
+            assert ember_entry["visibility"] == "list", ember_entry
+            assert ember_entry["display_name"] == "Muse Ember 1.1 Free (Go)", ember_entry
+            assert ember_entry["context_window"] == 1048576, ember_entry
+            assert ember_entry["input_modalities"] == ["text", "image"], ember_entry
+            assert [x["effort"] for x in ember_entry["supported_reasoning_levels"]] == [
+                "low", "medium", "high", "xhigh", "max",
+            ], ember_entry
+        finally:
+            _restore_catalog_env(saved)
+
+def t_sync_endpoint_failure_keeps_catalog_and_quota_can_bootstrap():
+    """Endpoint failure is never a prune signal; quota may only bootstrap additions."""
+    now = int(time.time())
+    with tempfile.TemporaryDirectory() as td:
+        saved = _setup_catalog_env(
+            td, [_catalog_model("mimo-v2.5-go")], ["new-model-xyz"], live=True,
+            pending={"mimo-v2.5": now - md.PRUNE_GRACE_SECONDS - 60},
+        )
+        try:
+            md.fetch_remote_ids = lambda timeout=10: None
+            md.fetch_modelsdev = lambda timeout=10: {}
+            md.sync(force=True)
+            slugs = {m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]}
+            assert "mimo-v2.5-go" in slugs, f"endpoint failure pruned the last-good model: {slugs}"
+            assert "new-model-xyz-go" in slugs, slugs
+        finally:
+            _restore_catalog_env(saved)
+
+def t_sync_suspicious_endpoint_shrink_disables_pruning():
+    with tempfile.TemporaryDirectory() as td:
+        models = [_catalog_model(f"model-{i}-go") for i in range(12)]
+        saved = _setup_catalog_env(td, models, [], live=True)
+        try:
+            md.fetch_remote_ids = lambda timeout=10: ["only-one-returned"]
+            md.fetch_modelsdev = lambda timeout=10: {}
+            md.sync(force=True)
+            slugs = {m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]}
+            assert all(m["slug"] in slugs for m in models), f"suspicious shrink pruned models: {slugs}"
+        finally:
+            _restore_catalog_env(saved)
+
 def t_catalog_prune_grace_boundary():
     now = int(time.time())
     for age, should_remove in ((md.PRUNE_GRACE_SECONDS - 60, False),
@@ -502,6 +595,7 @@ def t_catalog_prune_grace_boundary():
                 td, [_catalog_model("mimo-v2.6-flash-go")], ["other-model"],
                 pending={"mimo-v2.6-flash": now - age})
             try:
+                md.fetch_remote_ids = lambda timeout=10: ["other-model"]
                 md.sync(force=True)
                 slugs = {m["slug"] for m in md.load_models_json()["models"]}
                 assert ("mimo-v2.6-flash-go" in slugs) is (not should_remove), (age, slugs)
@@ -539,6 +633,26 @@ def t_catalog_empty_models_self_heals():
             out = json.loads(md.MODELS_JSON.read_text())
             assert out["models"][0]["slug"] == "mimo-v2.6-flash-go"
             assert out["models"][0]["visibility"] == "list"
+        finally:
+            _restore_catalog_env(saved)
+
+def t_catalog_heal_does_not_resurrect_models_absent_from_remote_cache():
+    """The historical baseline is a superset; a partial models.json may only recover current members."""
+    with tempfile.TemporaryDirectory() as td:
+        saved = _setup_catalog_env(td, [], ["active-model"], live=True)
+        try:
+            md._save_catalog_baseline([
+                _catalog_model("active-model-go"),
+                _catalog_model("stale-model-go"),
+            ], allow_shrink=True)
+            md.CACHE_FILE.write_text(json.dumps({
+                "ids": ["active-model"],
+                "fetchedAt": int(time.time()),
+            }))
+            md.MODELS_JSON.write_text('{"models": []}')
+            j = md.load_models_json()
+            slugs = {m["slug"] for m in j["models"]}
+            assert slugs == {"active-model-go"}, slugs
         finally:
             _restore_catalog_env(saved)
 
@@ -620,8 +734,10 @@ def t_sync_with_fake_quota():
             # fake quota ids
             orig_fetch_quota = md.fetch_quota_ids
             orig_fetch_zen = md.fetch_zen_free_ids
+            orig_fetch_remote = md.fetch_remote_ids
             md.fetch_quota_ids = lambda timeout=10: ["mimo-v2.5", "glm-5.3", "new-model-xyz"]
             md.fetch_zen_free_ids = lambda timeout=10: []
+            md.fetch_remote_ids = lambda timeout=10: None
             try:
                 n = md.sync(force=True, dry_run=False)
                 assert isinstance(n, int)
@@ -633,6 +749,7 @@ def t_sync_with_fake_quota():
             finally:
                 md.fetch_quota_ids = orig_fetch_quota
                 md.fetch_zen_free_ids = orig_fetch_zen
+                md.fetch_remote_ids = orig_fetch_remote
         finally:
             pathlib.Path.home = orig_home
             md.CODEX_HOME = orig_CODEX_HOME
@@ -660,8 +777,10 @@ def t_sync_quota_failure_no_clobber():
             md.MODELS_JSON.write_text(json.dumps({"models": [{"slug":"mimo-v2.5-go","priority":1}]}))
             orig_fetch = md.fetch_quota_ids
             orig_zen = md.fetch_zen_free_ids
+            orig_remote = md.fetch_remote_ids
             md.fetch_quota_ids = lambda timeout=10: None
             md.fetch_zen_free_ids = lambda timeout=10: []
+            md.fetch_remote_ids = lambda timeout=10: None
             try:
                 n = md.sync(force=True)
                 assert n == 0, f"expected 0 but got {n}"
@@ -670,6 +789,7 @@ def t_sync_quota_failure_no_clobber():
             finally:
                 md.fetch_quota_ids = orig_fetch
                 md.fetch_zen_free_ids = orig_zen
+                md.fetch_remote_ids = orig_remote
         finally:
             pathlib.Path.home = orig_home
             md.CODEX_HOME = orig_CODEX_HOME

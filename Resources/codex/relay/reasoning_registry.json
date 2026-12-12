@@ -232,6 +232,13 @@
   "high",
   "xhigh"
  ],
+ "muse-ember-1.1-free": [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+ ],
  "qwen3.8-max": [
   "low",
   "medium",
@@ -250,6 +257,11 @@
   "high"
  ],
  "deepseek-v4.1-flash": [
+  "low",
+  "high",
+  "max"
+ ],
+ "deepseek-v4.1-flash-fast": [
   "low",
   "high",
   "max"

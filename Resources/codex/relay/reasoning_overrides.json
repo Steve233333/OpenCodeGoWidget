@@ -79,6 +79,13 @@
     "high",
     "xhigh"
   ],
+  "muse-ember-1.1-free": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
   "mimo-v2.5": [
     "low",
     "high",

@@ -215,18 +215,21 @@ struct DashboardView: View {
                                 } else {
                                     MonthChartView(dailyCosts: filteredDaily, monthlyReset: snap.monthlyReset, alignment: chartAlignment)
                                         .frame(height: 160)
-                                    // 图例（2026-09-22 改）：**只有 Go 配额表里的模型有独立颜色**，
-                                    // 表外的一律合并成灰色「其他」——用户要的就是这个口径，
-                                    // 免得一堆"配额表里没有"的模型（omen-alpha / union-alpha / 免费 Zen…）
-                                    // 各自占一个色块，还动不动被判成"已下架"。
+                                    // 图例只列当前窗口真正用过的模型；不要把整个配额目录铺成
+                                    // 几十行无效色块。配额表外仍统一折叠为灰色「其他」。
                                     let _ = modelTick
-                                    let allModels = Set(filteredDaily.flatMap { $0.entries.keys }.map { $0.lowercased() })
+                                    let allModels = Set<String>(filteredDaily.flatMap { day in
+                                        day.entries.compactMap { pair -> String? in
+                                            guard pair.value > 0, !pair.key.hasPrefix("(") else { return nil }
+                                            return pair.key.lowercased()
+                                        }
+                                    })
                                     let quotaOrdered = ModelPalette.quotaSlugs
                                     let quotaLower = Set(quotaOrdered.map { $0.lowercased() })
                                     let otherModels = allModels.subtracting(quotaLower)
-                                        .filter { !$0.hasPrefix("(") }   // (total) 是内部占位，不算模型
                                         .sorted()
-                                    let legend = quotaOrdered + (otherModels.isEmpty ? [] : [ModelPalette.otherName])
+                                    let legend = quotaOrdered.filter { allModels.contains($0.lowercased()) }
+                                        + (otherModels.isEmpty ? [] : [ModelPalette.otherName])
                                     if !legend.isEmpty {
                                         WrappingLegendView(models: legend)
                                     }

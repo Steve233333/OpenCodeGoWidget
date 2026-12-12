@@ -44,6 +44,8 @@ required = {
     'glm-5.4': ['low', 'high', 'max'],
     'minimax-m4': ['low', 'medium', 'high', 'xhigh', 'max'],
     'subq-savant-1.4-free': ['low', 'high', 'max'],
+    'muse-ember-1.1-free': ['low', 'medium', 'high', 'xhigh', 'max'],
+    'deepseek-v4.1-flash-fast': ['low', 'high', 'max'],
 }
 bad_required = [(name, levels, registry.get(name)) for name, levels in required.items()
                 if registry.get(name) != levels]

@@ -59,6 +59,14 @@ MODELS_JSON = CODEX_HOME / "models.json"
 CACHE_DIR = Path.home() / ".local/share/agent-relay"
 CACHE_FILE = CACHE_DIR / "go_models_cache.json"
 
+# `/zen/go/v1/models` is the membership authority. The console quota table is
+# allowed to lag behind (Muse Ember 1.1 was absent there for days), so it must
+# only supply quotas/notes, never decide whether a chat model exists.
+LAST_REMOTE_CATALOG = []
+REMOTE_NON_CHAT_TYPES = {
+    "audio", "decision", "embedding", "image", "moderation", "rerank",
+}
+
 # OpenCode Zen Free：上游 /zen/v1/models 动态识别（2026-09-05 改：原来硬编码 7 个，
 # 新增 free（如 deepseek-v4-flash-free、muse-spark-1.3-contributor-free）永远进不来）。
 # 规则：-free 后缀即 free 模型；big-pickle 是无后缀的历史特例（活着才收）。
@@ -76,8 +84,8 @@ ZEN_FREE_LEGACY = [
 ZEN_FREE_IDS = ZEN_FREE_LEGACY  # 兼容旧引用；抓取失败时的回退名单
 ZEN_CACHE_FILE = CACHE_DIR / "zen_models_cache.json"
 REASONING_REGISTRY = CACHE_DIR / "reasoning_registry.json"
-# 剪枝挂起表：模型第一次从配额表消失时只记一笔，要连续缺席 PRUNE_GRACE_SECONDS
-# 才真剪。上游改文档/页面截断/正则撞车都不会再当场删掉能用的模型。
+# 剪枝挂起表：模型第一次从结构化模型接口消失时只记一笔，要连续缺席
+# PRUNE_GRACE_SECONDS 才真剪；接口失败或可疑缩表时完全禁用剪枝。
 PRUNE_PENDING_FILE = CACHE_DIR / "prune_pending.json"
 PRUNE_GRACE_SECONDS = 12 * 3600  # 两轮（launchd 每 6 小时跑一次）
 CATALOG_BASELINE_NAME = "models_catalog_baseline.json"
@@ -92,6 +100,7 @@ DISPLAY_NAME_OVERRIDES = {
     "muse-spark-1.3-contributor": "Muse Spark-1.3-Contributor",
     "muse-spark-1.2-contributor": "Muse Spark 1.2 Contributor",
     "muse-spark-1.3-contributor-free": "Muse Spark 1.3 Contributor Free",
+    "muse-ember-1.1-free": "Muse Ember 1.1 Free",
     "hy4-preview": "Hy4-Preview",
     # 2026-09-22：Codex 桌面端的模型选择器会把**开头的 "GPT-" 吃掉**（models.json 里明明是
     # "GPT-5.6-Luna (Go)"，列表里显示成 "5.6 Luna (Go)"，用户来问"前面的 GPT 去哪了"）。
@@ -109,6 +118,8 @@ SPACE_DISPLAY_IDS = {
     "step-5",
     "iceman-contributor-free",
     "subq-savant-1.4-free",
+    "muse-ember-1.1-free",
+    "deepseek-v4.1-flash-fast",
 }
 SPACE_DISPLAY_FALLBACK = {
     "hy4-flash": "Hy4 Flash",
@@ -117,6 +128,8 @@ SPACE_DISPLAY_FALLBACK = {
     "step-5": "Step 5",
     "iceman-contributor-free": "Iceman Contributor Free",
     "subq-savant-1.4-free": "SubQ Savant 1.4 Free",
+    "muse-ember-1.1-free": "Muse Ember 1.1 Free",
+    "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash Fast",
 }
 
 # 手工实测档位覆盖层（唯一权威手工来源；首次运行自动从 reasoning_registry.json 迁移）
@@ -145,6 +158,7 @@ CONTEXT_OVERRIDES = {
     "longcat-2.5": 1000000,
     "step-5": 1000000,
     "subq-savant-1.4-free": 4194304,
+    "muse-ember-1.1-free": 1048576,
     # 2026-09-17 union-alpha：网关报错原文 "the maximum context length is 262144 tokens including
     # the completion"（超长输入实测，300k 词被拒）；models.dev 同为 262144 / output 131072，
     # max_tokens 上限实测 131072（"max_tokens exceeds maximum of 131072"）。钉住防止上游元数据漂移。
@@ -159,6 +173,7 @@ INPUT_MODALITY_OVERRIDES = {
     "longcat-2.5": ["text", "image"],
     "step-5": ["text", "image"],
     "subq-savant-1.4-free": ["text", "image"],
+    "muse-ember-1.1-free": ["text", "image"],
 }
 
 # The API default is not always the first displayable reasoning option.
@@ -188,7 +203,7 @@ def _sanitize_modalities(mod):
     kept = [v for v in (mod.get("input") or []) if v in ALLOWED_INPUT_MODALITIES]
     return kept or None
 
-# Fallback 32 ids (2026-12-06 Console quota snapshot)
+# Fallback ids (2026-12-12 `/zen/go/v1/models` chat snapshot)
 FALLBACK_IDS = [
     "kimi-k3", "gemini-4-argon", "qwen3.8-max", "grok-4.7", "glm-5.4",
     "step-5", "qwen4-max", "kimi-k3.1-pro", "minimax-m4", "deepseek-v4-pro",
@@ -198,6 +213,7 @@ FALLBACK_IDS = [
     "mimo-v2.6-flash", "deepseek-v4.1-flash", "muse-spark-1.2-contributor",
     "muse-spark-1.3-contributor", "hy4-flash", "beam-contributor",
     "iceman-contributor-free", "subq-savant-1.4-free",
+    "muse-ember-1.1-free", "deepseek-v4.1-flash-fast",
 ]
 
 GO_ALIASES = {
@@ -547,11 +563,30 @@ def _save_catalog_baseline(models, allow_shrink=True):
     except Exception as e:
         _log(f"catalog baseline 写失败: {e!r}")
 
+def _cached_membership_ids():
+    """IDs from the last structured endpoint/cache; None means "no safe filter"."""
+    try:
+        ids = json.loads(CACHE_FILE.read_text()).get("ids") or []
+    except Exception:
+        return None
+    active = {str(x).strip().lower() for x in ids if isinstance(x, str) and str(x).strip()}
+    if INCLUDE_ZEN:
+        try:
+            active |= {
+                str(x).strip().lower()
+                for x in (json.loads(ZEN_CACHE_FILE.read_text()).get("ids") or [])
+                if isinstance(x, str) and str(x).strip()
+            }
+        except Exception:
+            pass
+    return active or None
+
 def _catalog_heal_from_baseline(models):
     """Restore rows lost by a partial/external models.json overwrite."""
     baseline = _load_catalog_baseline()
     if not baseline:
         return models or [], []
+    active = _cached_membership_ids()
     models = models or []
     by_slug = {m.get("slug"): m for m in models
                if isinstance(m, dict) and isinstance(m.get("slug"), str)}
@@ -563,6 +598,13 @@ def _catalog_heal_from_baseline(models):
                 by_slug[slug]["visibility"] = "list"
                 restored.append(slug)
             continue
+        if active is not None:
+            bare = slug[:-3] if slug.endswith("-go") else (slug[:-4] if slug.endswith("-zen") else slug)
+            if bare not in active:
+                # The baseline may contain the historical superset. Restore only
+                # rows still present in the last structured membership cache;
+                # otherwise every sync resurrects models the API removed.
+                continue
         restored_entry = copy.deepcopy(entry)
         restored_entry["visibility"] = "list"
         models.append(restored_entry)
@@ -666,7 +708,116 @@ def fetch_quota_ids(timeout=TIMEOUT):
         pass
     return None
 
+def _remote_catalog_from_payload(data):
+    """Normalize `/zen/go/v1/models` shapes into model objects, preserving metadata."""
+    if isinstance(data, list):
+        raw_items = data
+    elif isinstance(data, dict):
+        raw_items = data.get("data")
+        if not isinstance(raw_items, list):
+            raw_items = data.get("models")
+    else:
+        raw_items = None
+    if not isinstance(raw_items, list):
+        return None
+    out = []
+    seen = set()
+    for raw in raw_items:
+        if isinstance(raw, str):
+            item = {"id": raw}
+        elif isinstance(raw, dict) and isinstance(raw.get("id"), str):
+            item = copy.deepcopy(raw)
+        else:
+            continue
+        rid = item["id"].strip().lower()
+        if not rid or rid in seen:
+            continue
+        item["id"] = rid
+        seen.add(rid)
+        out.append(item)
+    return out or None
+
+def _remote_item_is_chat_model(item):
+    """Accept chat models and legacy entries without type; reject explicit non-chat types."""
+    if not isinstance(item, dict) or not item.get("id"):
+        return False
+    kind = str(item.get("type") or "").strip().lower()
+    if kind in REMOTE_NON_CHAT_TYPES:
+        return False
+    if kind and kind != "chat":
+        return False
+    rid = str(item["id"]).lower()
+    # Defensive fallback for old endpoints that omitted `type`.
+    if re.search(r"(?:^|[-_])(decision|embedding)(?:[-_]|$)", rid):
+        return False
+    return True
+
+def _remote_input_modalities(item):
+    """Map endpoint MIME modalities to the Codex models.json whitelist."""
+    modalities = item.get("modalities")
+    if not isinstance(modalities, dict):
+        return None
+    inputs = modalities.get("input")
+    if not isinstance(inputs, list):
+        return None
+    out = []
+    for raw in inputs:
+        value = str(raw).strip().lower()
+        if value == "text" and "text" not in out:
+            out.append("text")
+        elif value.startswith("image/") and "image" not in out:
+            out.append("image")
+        elif value.startswith("audio/") and "audio" not in out:
+            out.append("audio")
+    return {"input": out} if out else None
+
+def remote_metadata_map(modelsdev_map=None, catalog=None):
+    """Overlay endpoint truth on models.dev metadata.
+
+    The vendor `/models` response is authoritative for the model it just listed;
+    models.dev fills only fields the endpoint omitted.
+    """
+    out = dict(modelsdev_map or {})
+    for item in (catalog if catalog is not None else LAST_REMOTE_CATALOG) or []:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("id") or "").strip().lower()
+        if not rid:
+            continue
+        old = out.get(rid)
+        ctx, levels, modalities, name, provider = (
+            tuple(old) if isinstance(old, (list, tuple)) and len(old) >= 5
+            else (0, [], {}, None, "opencode-go")
+        )
+        endpoint_ctx = ((item.get("limit") or {}).get("context"))
+        if isinstance(endpoint_ctx, int) and endpoint_ctx > 0:
+            ctx = endpoint_ctx
+        caps = item.get("capabilities") or {}
+        reasoning = caps.get("reasoning") or {}
+        endpoint_levels = reasoning.get("effort")
+        if isinstance(endpoint_levels, list):
+            cleaned = [str(v).lower() for v in endpoint_levels
+                       if isinstance(v, str) and v.lower() != "minimal"]
+            if cleaned:
+                levels = cleaned
+        endpoint_modalities = _remote_input_modalities(item)
+        if endpoint_modalities:
+            modalities = endpoint_modalities
+        endpoint_name = item.get("name")
+        if isinstance(endpoint_name, str) and endpoint_name.strip():
+            name = endpoint_name.strip()
+        out[rid] = (int(ctx or 0), list(levels or []), modalities or {},
+                    name or rid, provider or "opencode-go")
+    return out
+
 def fetch_remote_ids(timeout=TIMEOUT):
+    """Fetch Go models and return chat-capable ids.
+
+    Also stores the full normalized objects in ``LAST_REMOTE_CATALOG`` so sync
+    can use endpoint context/reasoning/modality as authoritative metadata.
+    """
+    global LAST_REMOTE_CATALOG
+    LAST_REMOTE_CATALOG = []
     req = urllib.request.Request(GO_MODELS_URL, headers={"Accept": "*/*", "User-Agent": "model-discovery/1.0"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
@@ -676,32 +827,22 @@ def fetch_remote_ids(timeout=TIMEOUT):
     except Exception as e:
         _log(f"fetch failed: {e!r}")
         return None
-    # 3 shapes: {"data":[{"id":...}]}, ["id"], {"data":["id"]}
-    ids = []
-    if isinstance(data, list):
-        for v in data:
-            if isinstance(v, str):
-                ids.append(v)
-            elif isinstance(v, dict) and isinstance(v.get("id"), str):
-                ids.append(v["id"])
-    elif isinstance(data, dict):
-        d = data.get("data")
-        if isinstance(d, list):
-            for v in d:
-                if isinstance(v, str):
-                    ids.append(v)
-                elif isinstance(v, dict) and isinstance(v.get("id"), str):
-                    ids.append(v["id"])
-    # normalize
-    seen = set()
-    out = []
-    for i in ids:
-        n = i.strip().lower()
-        if not n or n in seen:
+    catalog = _remote_catalog_from_payload(data)
+    if not catalog:
+        return None
+    LAST_REMOTE_CATALOG = catalog
+    chat = [item for item in catalog if _remote_item_is_chat_model(item)]
+    skipped = {}
+    for item in catalog:
+        if item in chat:
             continue
-        seen.add(n)
-        out.append(n)
-    return out if out else None
+        kind = str(item.get("type") or "unknown").strip().lower()
+        skipped[kind] = skipped.get(kind, 0) + 1
+    if skipped:
+        detail = ",".join(f"{k}={v}" for k, v in sorted(skipped.items()))
+        _log(f"remote non-chat filtered: {detail}")
+    ids = [item["id"] for item in chat]
+    return ids or None
 
 def load_cache():
     if not CACHE_FILE.exists():
@@ -712,16 +853,15 @@ def load_cache():
     except Exception:
         return None
 
-def save_cache(ids):
+def save_cache(ids, catalog=None):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    j = {"ids": ids, "fetchedAt": int(time.time()), "fetchedAtStr": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    tmp = CACHE_FILE.with_suffix(".tmp")
-    try:
-        normalize_descriptions(j.get("models"))
-    except Exception:
-        pass
-    tmp.write_text(json.dumps(j, ensure_ascii=False, indent=2))
-    tmp.replace(CACHE_FILE)
+    j = {
+        "ids": ids,
+        "models": catalog or [],
+        "fetchedAt": int(time.time()),
+        "fetchedAtStr": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    _atomic_write_text(CACHE_FILE, json.dumps(j, ensure_ascii=False, indent=2))
 
 def is_cache_fresh(cache):
     if not cache:
@@ -1123,28 +1263,41 @@ def build_entry(template, remote_id, priority, upstream_map=None, modelsdev_map=
     return e
 
 def sync(force=False, dry_run=False):
-    # quota table is the source of truth (限免 + 三段配额), not /v1/models
-    # 返回 None = 抓不到表，这时用上次成功的 24 缓存顶着，绝不回退到 31 野名单
+    global LAST_REMOTE_CATALOG
+    # Membership authority: structured `/zen/go/v1/models`.
+    # Quota page: quotas/notes and a conservative first-install fallback only.
     qids = fetch_quota_ids()
     quota_fetch_valid = bool(qids) and LAST_QUOTA_FETCH_VALID
-    if qids:
-        ids = qids
-        _log(f"quota source {len(ids)} ids")
-        # also refresh /v1/models cache for bookkeeping but not used for sync
-        try:
-            rids = fetch_remote_ids()
-            if rids:
-                save_cache(rids)
-        except Exception:
-            pass
+    if quota_fetch_valid:
+        _log(f"quota page {len(qids)} ids (metadata/fallback only)")
+
+    LAST_REMOTE_CATALOG = []
+    try:
+        rids = fetch_remote_ids()
+    except Exception as e:
+        _log(f"remote catalog fetch failed: {e!r}")
+        rids = None
+    remote_membership = bool(rids)
+    membership_prunable = remote_membership
+    if remote_membership:
+        ids = list(rids)
+        save_cache(ids, LAST_REMOTE_CATALOG)
+        _log(f"catalog source /zen/go/v1/models {len(ids)} chat ids")
+    elif qids:
+        # A quota-only fallback is good enough to bootstrap, but cannot prune:
+        # the structured endpoint failure must never delete the last-good list.
+        ids = list(qids)
+        _log(f"catalog fallback quota page {len(ids)} ids (prune disabled)")
     else:
-        # 抓不到配额表 -> 用上次成功的 quota 缓存顶着，有新模型要等下次抓成功才进来
+        # No membership source at all: use the last successful quota cache and
+        # keep the current catalog untouched.
         try:
             qc = json.loads(QUOTA_CACHE_FILE.read_text())
             ids = qc.get("ids") or []
             age = int(time.time() - qc.get("fetchedAt", 0))
             if ids and len(ids) >= 10:
                 _log(f"quota fetch failed, use last quota cache {len(ids)} ids age {age}s (新模型等下次成功再进)")
+                membership_prunable = False
             else:
                 _log("quota fetch failed and quota cache invalid, skip sync (不回退到31野名单)")
                 return 0
@@ -1181,11 +1334,21 @@ def sync(force=False, dry_run=False):
     if removed_duplicates:
         _log(f"catalog remove duplicate old ids {removed_duplicates}")
     existing_slugs = {m["slug"] for m in models}
+    existing_go_count = sum(1 for s in existing_slugs if isinstance(s, str) and s.endswith("-go"))
+    if (membership_prunable and existing_go_count >= 10
+            and len(ids) < max(10, existing_go_count // 2)):
+        _log(f"suspicious remote shrink {existing_go_count} -> {len(ids)}; prune disabled")
+        membership_prunable = False
+        if qids:
+            ids = list(qids)
+            _log(f"catalog fallback quota page {len(ids)} ids after suspicious remote shrink")
+        else:
+            ids = []
     max_prio = max((m.get("priority", 0) for m in models), default=0)
 
     upstream_map = fetch_upstream_details()
-    modelsdev_map = fetch_modelsdev()
-    # Only quota-driven sync: ids is quota source (25)
+    modelsdev_map = remote_metadata_map(fetch_modelsdev(), LAST_REMOTE_CATALOG)
+    # Membership comes from the endpoint (or documented quota fallback above).
     to_add = []
     for rid in ids:
         slug = rid + "-go"
@@ -1209,17 +1372,14 @@ def sync(force=False, dry_run=False):
         entry = build_entry(tmpl, rid, max_prio + len(to_add) + 1, upstream_map=upstream_map, modelsdev_map=modelsdev_map, is_zen=True)
         to_add.append(entry)
 
-    # Prune wild Go models not in quota (乱七八糟的) ; keep Zen separately
-    quota_bare = set(ids)
+    # Prune only from a valid structured endpoint observation. Quota-table
+    # membership is no longer authoritative and may lag behind the API.
+    active_bare = set(ids)
     zen_bare = set(zen_ids)
-    # 剪枝安全闸（2026-09-14 事故后加）：配额页里还出现这个名字，就说明是我们没解析出来
-    # （官方给行加了促销装饰/改了表格结构），不是上游下架 —— 这时候绝不能把模型剪掉。
-    page_key = _quota_page_key()
     pending = _load_prune_pending()
     now = int(time.time())
     to_keep = []
     pruned = []
-    held = []
     graced = []
     for m in models:
         slug = m.get("slug","")
@@ -1234,19 +1394,14 @@ def sync(force=False, dry_run=False):
             to_keep.append(m)
             continue
         bare = slug[:-3]
-        if not quota_fetch_valid:
-            to_keep.append(m)
-            continue
-        if bare in quota_bare:
+        if bare in active_bare:
             pending.pop(bare, None)
             to_keep.append(m)
-        elif page_key and _norm_key(bare) and _norm_key(bare) in page_key:
-            held.append(slug)
+        elif not membership_prunable:
             to_keep.append(m)
-            pending.pop(bare, None)
         else:
-            # 二次确认：第一次缺席只记账，连续缺席超过宽限期才真剪。
-            # 这样上游改文档 / 抓取截断 / 正则撞车都不会当场删掉能用的模型。
+            # Same 12-hour protection as before, now keyed to the actual model
+            # API rather than an HTML quota page.
             first = pending.get(bare)
             if first is None or now - int(first) < PRUNE_GRACE_SECONDS:
                 if first is None:
@@ -1256,12 +1411,10 @@ def sync(force=False, dry_run=False):
             else:
                 pruned.append(slug)
                 pending.pop(bare, None)
-    if held:
-        _log(f"safety-hold 文档里仍提到但没进配额表，判为解析漏行、本次不剪: {held}")
     if graced:
-        _log(f"catalog observe（未满 {PRUNE_GRACE_SECONDS // 3600}h，先不剪）: {graced}")
+        _log(f"catalog observe（API 未列出，未满 {PRUNE_GRACE_SECONDS // 3600}h）: {graced}")
     if pruned:
-        _log(f"catalog remove（连续缺席满 {PRUNE_GRACE_SECONDS // 3600}h）: {pruned}")
+        _log(f"catalog remove（API 连续缺席满 {PRUNE_GRACE_SECONDS // 3600}h）: {pruned}")
     if not dry_run:
         _save_prune_pending(pending)
 
@@ -1349,14 +1502,14 @@ def sync(force=False, dry_run=False):
 
     # 三层档位一致：目录 -> 代理档位表 + 桌面端档位白名单（2026-09-10 加）
     # 放在刷新之后：即使模型没增删、只有档位变化，这两层也会跟着同步。
-    sync_derived(to_keep + to_add, dry_run=dry_run)
+    sync_derived(to_keep + to_add, dry_run=dry_run, metadata_map=modelsdev_map)
 
     final_models = to_keep + to_add
     if not dry_run and final_models:
-        # A shrink is trusted only after a live quota observation completed the
-        # 12-hour grace period.  Partial files and fetch fallbacks never erase
-        # the last-known-good baseline.
-        _save_catalog_baseline(final_models, allow_shrink=bool(pruned))
+        # A valid structured endpoint is authoritative. Failed/fallback fetches
+        # must never shrink the baseline; a valid endpoint may, even when every
+        # newly absent row is still inside the 12-hour grace window.
+        _save_catalog_baseline(final_models, allow_shrink=membership_prunable)
 
     if not to_add and not pruned:
         # 即使无增删，也可能有上下文/档位更新或悬停提示归一化
@@ -1411,7 +1564,7 @@ def sync(force=False, dry_run=False):
         m["priority"]=i
         bare_go = m["slug"][:-3] if m["slug"].endswith("-go") else None
         bare_zen = m["slug"][:-4] if m["slug"].endswith("-zen") else None
-        if bare_go and bare_go in quota_bare:
+        if bare_go and bare_go in active_bare:
             m["visibility"]="list"
         if bare_zen and bare_zen in zen_bare:
             m["visibility"]="list"
@@ -1595,11 +1748,11 @@ def validate_catalog(models, modelsdev_map=None):
         issues.append(f"桌面白名单缺 {missing}：这些档位不会出现在滑杆上")
     return issues
 
-def sync_derived(models, dry_run=False):
+def sync_derived(models, dry_run=False, metadata_map=None):
     """目录 -> 代理档位表 + 桌面白名单，并打印一致性自检。"""
     write_reasoning_registry(models, dry_run=dry_run)
     sync_desktop_whitelist(models, dry_run=dry_run)
-    issues = validate_catalog(models)
+    issues = validate_catalog(models, modelsdev_map=metadata_map)
     for it in issues:
         _log(f"[一致性] {it}")
     if not issues:
