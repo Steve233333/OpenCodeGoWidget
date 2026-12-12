@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261208.1"
+PATCH_REVISION="20261212.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -96,9 +96,25 @@ get_marker_revision() {
   fi
 }
 
+patched_identity_ok() {
+  local plist="$PATCHED/Contents/Info.plist"
+  [ -f "$plist" ] || return 1
+  local bundle_id
+  bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null || true)
+  [ "$bundle_id" = "com.steve233.codex-patched" ] || return 1
+  [ -x "$PATCHED/Contents/MacOS/ChatGPT.bin" ] || return 1
+  [ -s "$PATCHED/Contents/MacOS/ChatGPT" ] || return 1
+}
+
 is_patched() {
   local asar="$PATCHED/Contents/Resources/app.asar"
   [ -f "$asar" ] || return 1
+  # 2026-12-12 事故：副本被 Sparkle 自动升级成官方 26.1209 后，bundle id 变回
+  # com.openai.codex，启动器 / CODEX_HOME / 自签全丢；但 26.1201+ 官方 asar 本身
+  # 就带 providerScopedModelList 标记 —— 旧逻辑只查这个标记，把「官方原版」误判成
+  # 「已打补丁」，配置流程跳过重建，最后版本闸门报「副本未同步」。
+  # 先认结构性身份（独立 bundle id + ChatGPT.bin 启动器），再谈补丁特征。
+  patched_identity_ok || return 1
   # 只有模型可见性是所有支持版本都必须有的核心补丁。CUA / 离线语言 /
   # browser-complete 是后续版本才出现的兼容补丁；旧版没有对应源码时应明确跳过，
   # 不能因此把一份健康副本永久判成 unpatched。
@@ -108,6 +124,20 @@ is_patched() {
   # 26.1201+：官方移除旧过滤器，provider-scoped model/list 可直接返回自定义模型。
   grep -aqF "$MODEL_FILTER_NATIVE_MARKER" "$asar" 2>/dev/null \
     && ! grep -aqF 'useHiddenModels' "$asar" 2>/dev/null
+}
+
+sparkle_defaults_off() {
+  # Info.plist 的 SU* 开关会被用户级 defaults 覆盖（事故里 SUAutomaticallyUpdate=1），
+  # 所以重建后把这几项按 bundle id 写死为关闭，并清掉已下载/已见版本的缓存，
+  # 避免副本在用户不知情时又把自己升级成官方原版。
+  local domain="com.steve233.codex-patched"
+  defaults write "$domain" SUEnableAutomaticChecks -bool false 2>/dev/null || true
+  defaults write "$domain" SUAutomaticallyUpdate -bool false 2>/dev/null || true
+  defaults write "$domain" SUAllowsAutomaticUpdates -bool false 2>/dev/null || true
+  defaults delete "$domain" SULastCheckTime >/dev/null 2>&1 || true
+  defaults delete "$domain" CodexSparkleSeenUpdateVersions >/dev/null 2>&1 || true
+  rm -rf "$HOME/Library/Caches/$domain/org.sparkle-project.Sparkle"
+  log "sparkle auto-update disabled in user defaults; update cache cleared"
 }
 
 # 2026-10-22：副本**体检**。光看 asar 里有没有补丁特征不够 ——
@@ -312,8 +342,16 @@ build_patched() {
   # Disable Sparkle updates in the patched copy: replace the feed URL with a
   # same-length RFC-2606 reserved host (always fails DNS) so the in-app
   # "Check for Updates" action can never download a fresh official bundle.
+  #
+  # 2026-12-12 事故：同一个 appcast 地址还硬编码在 codex-cli 的 CodexCLI
+  # 二进制里，只改 app.asar 不够 —— 副本仍被自动升级成官方 26.1209。
+  # 两处都换成等长地址；不等长的话 dd 会在原地留下旧 URL 的尾巴。
   local feed_old='https://persistent.oaistatic.com/codex-app-prod/appcast.xml'
-  local feed_new='https://invalid.invalid.invalid/codex-app-prod/appcast.xml'
+  local feed_new='https://invalidx.invalid.invalid/codex-app-prod/appcast.xml'
+  if [ ${#feed_old} -ne ${#feed_new} ]; then
+    log "ERROR: sparkle feed replacement length mismatch (${#feed_old} vs ${#feed_new}), refusing"
+    discard_staging "feed-length"
+  fi
   local feed_matches
   feed_matches=$(grep -aboF "$feed_old" "$asar" 2>/dev/null | wc -l | tr -d ' ' || true)
   if [ "$feed_matches" -eq 1 ]; then
@@ -326,6 +364,20 @@ build_patched() {
   else
     log "ERROR: sparkle feed URL occurrences=$feed_matches (expected 1), refusing"
     discard_staging "feed-multi"
+  fi
+
+  # CodexCLI 是独立签名的子 app；更新检查里也带同一个 feed 地址。
+  local cli_bin="$STAGING/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+  if [ -f "$cli_bin" ]; then
+    local cli_offs
+    cli_offs=$(grep -aboF "$feed_old" "$cli_bin" 2>/dev/null | cut -d: -f1 || true)
+    if [ -n "$cli_offs" ]; then
+      local cli_off
+      for cli_off in $cli_offs; do
+        printf '%s' "$feed_new" | dd of="$cli_bin" bs=1 seek="$cli_off" count=${#feed_old} conv=notrunc 2>/dev/null
+      done
+      log "sparkle feed URL disabled in CodexCLI binary (offsets: $(echo $cli_offs | tr '\n' ' '))"
+    fi
   fi
 
   # 26.901+: Electron validates per-file asar integrity on every read, using the
@@ -703,9 +755,17 @@ PYEOF
   log "CFBundleIdentifier -> com.steve233.codex-patched"
 
   # Disable Sparkle's automatic update checks for the patched copy.
-  /usr/libexec/PlistBuddy -c "Set :SUEnableAutomaticChecks false" "$plist" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :SUEnableAutomaticChecks bool false" "$plist"
-  log "SUEnableAutomaticChecks -> false"
+  # 2026-12-12：只设 SUEnableAutomaticChecks 不够 —— 用户级 defaults
+  # （事故里 SUAutomaticallyUpdate=1）会覆盖 Info.plist，而且 appcast 还藏在
+  # CodexCLI 二进制里。这里把四个开关全关，并把 feed 固定成永不解析的地址；
+  # 重建落地后再调 sparkle_defaults_off 写用户级 defaults、清更新缓存。
+  for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsAutomaticUpdates; do
+    /usr/libexec/PlistBuddy -c "Set :$key false" "$plist" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :$key bool false" "$plist"
+  done
+  /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://invalidx.invalid.invalid/codex-app-prod/appcast.xml" "$plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://invalidx.invalid.invalid/codex-app-prod/appcast.xml" "$plist"
+  log "sparkle disabled in Info.plist (auto checks off, dead feed URL)"
 
   # Separate Chromium userData: wrap the main executable in a tiny Mach-O
   # launcher that injects --user-data-dir=~/Library/Application Support/Codex-Patched.
@@ -835,6 +895,9 @@ EOF
   printf '{"sourceVersion":"%s","patchRevision":"%s","builtAt":"%s"}\n' \
     "$version" "$PATCH_REVISION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MARKER"
   log "marker written: $version"
+  # 重建落地后收口 Sparkle：用户级 defaults 优先级高于 Info.plist，必须按新的
+  # bundle id 再关一次，并清掉上一轮已经下载好的官方更新包。
+  sparkle_defaults_off
   # 2026-10-07：离线启动别退回英文 —— 种一份 Chromium locale（账号语言只在联网时可取）
   python3 - "$HOME" << 'PYEOF' || true
 import json, os, sys

@@ -1036,3 +1036,37 @@ call A,B,C → out A → [图片消息] → out B → [图片消息] → out C �
 flush。实测三种形状直发上游：无插入 200；中间插入消息 400；消息放整组之后 200。
 
 验收：三调用 + 三份图片输出，修复后 200，落盘形状为 `call x3 → output x3 → message`。
+
+### 48. 副本自升级成官方原版后，配置「假同步」并以版本不符失败（2026-12-12，1.1.11.116）
+
+症状：配置日志中间写着「ChatGPT-Patched.app 已同步至 26.1201.41126」，最后却报：
+
+```text
+[失败] 配置结束但 Codex 副本未同步（官方 26.1201.41126 / 副本 26.1209.22210）
+[失败] 退出码 1 ❌
+```
+
+排查三步：
+
+1. 看副本真实身份：`PlistBuddy -c 'Print :CFBundleIdentifier' ~/Applications/ChatGPT-Patched.app/Contents/Info.plist`。
+   若变成 `com.openai.codex`、`Contents/MacOS` 里没有 `ChatGPT.bin`，说明副本已被
+   Sparkle 换成了官方原版（版本可能比官方源还新）。
+2. 看 Sparkle 痕迹：`~/Library/Caches/com.steve233.codex-patched/org.sparkle-project.Sparkle/PersistentDownloads`
+   的 mtime、`defaults read com.steve233.codex-patched` 里的 `SUAutomaticallyUpdate=1`。
+3. 看 `patch.log`：若只有 `auto-update: up to date ... no action`，说明旧
+   `is_patched()` 命中了官方 asar 自带的 `providerScopedModelList` 标记，把官方原版
+   误判成已打补丁。
+
+根因与修法：
+
+- appcast 地址不只在 `app.asar`，还在 `codex-cli/CodexCLI.app/Contents/MacOS/codex`
+  里；两处都要等长替换成 `https://invalidx.invalid.invalid/...`；
+- Info.plist 的 `SUEnableAutomaticChecks=false` 会被用户级 defaults 覆盖，必须
+  重建后 `defaults write` 关闭 `SUAutomaticallyUpdate` 等四项并清空更新缓存；
+- `is_patched()` 必须先校验 bundle id 与 `ChatGPT.bin`，再看 asar 特征；
+- 安装器要读副本自己的 Info.plist 核对版本与 bundle id，不能只看
+  `~/.codex/picker-patch/patch-state.json`。
+
+修复动作：改完 `patch.sh` 后把 `PATCH_REVISION` 加一，直接跑
+`bash Resources/codex/patch/patch.sh --auto-update` 重建；确认
+`--status` 显示 `(patched)`、版本与官方一致、feed 命中数 0/0、签名验证通过。

@@ -615,12 +615,30 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261208.1"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261212.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
   && ok "install() 用「官方版本 + 补丁代际 + 体检」判定，旧 marker 会强制重建" \
   || bad "install() 缺补丁代际判定（同版本可能假跳过）"
+
+# 2026-12-12：副本被 Sparkle 自动升级成官方原版后，官方 asar 自带
+# providerScopedModelList 标记，旧 is_patched() 会误判成「已打补丁」，
+# 安装器跳过重建，最后版本闸门报「副本未同步」。
+grep -qF 'patched_identity_ok()' "$PATCH_SH" \
+  && grep -qF 'com.steve233.codex-patched' "$PATCH_SH" \
+  && grep -qF 'ChatGPT.bin' "$PATCH_SH" \
+  && grep -qF 'patched_identity_ok || return 1' "$PATCH_SH" \
+  && ok "is_patched() 先认独立 bundle id + 启动器，官方原版不会再被误判" \
+  || bad "is_patched() 仍可能把官方原版误判成已打补丁"
+grep -qF 'sparkle_defaults_off' "$PATCH_SH" \
+  && grep -qF 'CodexCLI.app/Contents/MacOS/codex' "$PATCH_SH" \
+  && grep -qF 'SUAutomaticallyUpdate -bool false' "$PATCH_SH" \
+  && ok "Sparkle 收口覆盖 Info.plist / 用户 defaults / CodexCLI feed / 更新缓存" \
+  || bad "Sparkle 收口不全，副本仍可能自升级成官方原版"
+grep -qF 'ACTUAL_ID" = "com.steve233.codex-patched"' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
+  && ok "安装器用副本实际 Info.plist 核对版本与 bundle id" \
+  || bad "安装器仍只信 patch-state.json，可能假报「已同步」"
 
 # ---------------------------------------------------------------------------
 # ②b 原子重建护栏（2026-10-22）

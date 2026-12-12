@@ -81,12 +81,18 @@ if [[ "$SKIP_PATCH" -eq 0 ]]; then
       # 用户看着配置成功、副本还是旧版本。
       BUILT_VER="$(sed -nE 's/.*"sourceVersion": *"([^"]*)".*$/\1/p' "$PATCH_BASE/patch-state.json" 2>/dev/null | head -1)"
       BUILT_REV="$(sed -nE 's/.*"patchRevision": *"([^"]*)".*$/\1/p' "$PATCH_BASE/patch-state.json" 2>/dev/null | head -1)"
-      if [[ "$BUILT_VER" = "$SRC_VER" && "$BUILT_REV" = "$PATCH_REV" ]]; then
+      # 2026-12-12：marker 可能是上一轮留下的（auto-update 假跳过时也会是"匹配"）。
+      # 必须再读**副本自己的 Info.plist**：Sparkle 把副本升级成官方原版后，
+      # bundle id 会变回 com.openai.codex，版本也可能比官方源更新。
+      ACTUAL_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$HOME/Applications/ChatGPT-Patched.app/Contents/Info.plist" 2>/dev/null || true)"
+      ACTUAL_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$HOME/Applications/ChatGPT-Patched.app/Contents/Info.plist" 2>/dev/null || true)"
+      if [[ "$BUILT_VER" = "$SRC_VER" && "$BUILT_REV" = "$PATCH_REV" \
+            && "$ACTUAL_VER" = "$SRC_VER" && "$ACTUAL_ID" = "com.steve233.codex-patched" ]]; then
         PATCH_OK=1
         PATCH_VER_MSG="（${SRC_VER}）"
         log "ChatGPT-Patched.app 已同步至 ${SRC_VER}（补丁代际 ${PATCH_REV}）"
       else
-        log "WARN: 重建没有落地（期望 ${SRC_VER}/${PATCH_REV}，实际 ${BUILT_VER:-无}/${BUILT_REV:-无}）—— 通常是副本还开着阻止了重建"
+        log "WARN: 重建没有落地（期望 ${SRC_VER}/${PATCH_REV} + com.steve233.codex-patched，实际 ${BUILT_VER:-无}/${BUILT_REV:-无} + ${ACTUAL_VER:-无}/${ACTUAL_ID:-无}）"
         log "      下一步：完全退出 ChatGPT-Patched（⌘Q）后再点一次「配置」"
       fi
     else
@@ -94,12 +100,15 @@ if [[ "$SKIP_PATCH" -eq 0 ]]; then
       if bash "$PATCH_BASE/patch.sh" --install; then
         BUILT_VER="$(sed -nE 's/.*"sourceVersion": *"([^"]*)".*$/\1/p' "$PATCH_BASE/patch-state.json" 2>/dev/null | head -1)"
         BUILT_REV="$(sed -nE 's/.*"patchRevision": *"([^"]*)".*$/\1/p' "$PATCH_BASE/patch-state.json" 2>/dev/null | head -1)"
-        if [[ "$BUILT_VER" = "$SRC_VER" && "$BUILT_REV" = "$PATCH_REV" ]]; then
+        ACTUAL_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$HOME/Applications/ChatGPT-Patched.app/Contents/Info.plist" 2>/dev/null || true)"
+        ACTUAL_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$HOME/Applications/ChatGPT-Patched.app/Contents/Info.plist" 2>/dev/null || true)"
+        if [[ "$BUILT_VER" = "$SRC_VER" && "$BUILT_REV" = "$PATCH_REV" \
+              && "$ACTUAL_VER" = "$SRC_VER" && "$ACTUAL_ID" = "com.steve233.codex-patched" ]]; then
           PATCH_OK=1
           PATCH_VER_MSG="（${SRC_VER}）"
           log "ChatGPT-Patched.app 已生成（fallback --install，补丁代际 ${PATCH_REV}）"
         else
-          log "WARN: fallback --install 没有写入匹配 marker（实际 ${BUILT_VER:-无}/${BUILT_REV:-无}）"
+          log "WARN: fallback --install 没有写入匹配 marker（实际 ${BUILT_VER:-无}/${BUILT_REV:-无} + ${ACTUAL_VER:-无}/${ACTUAL_ID:-无}）"
         fi
       else
         log "WARN: patch.sh 执行失败，详见 $PATCH_BASE/patch.log"

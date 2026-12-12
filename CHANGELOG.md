@@ -2,6 +2,49 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.116 — 副本自升级成官方原版后，「配置」误判已同步
+
+**现象**：12/12 点「配置（更新）」跑完，最后仍然失败退出：
+
+```text
+[失败] 配置结束但 Codex 副本未同步（官方 26.1201.41126 / 副本 26.1209.22210）
+[失败] 退出码 1 ❌
+```
+
+但配置过程里明明打印了「ChatGPT-Patched.app 已同步至 26.1201.41126」。
+
+**根因（三层）**：
+
+1. **副本把自己升级成了官方版**。补丁只在 `app.asar` 里把 Sparkle 的 appcast
+   地址换成无效域名；同一个地址还硬编码在 `codex-cli/CodexCLI.app` 的二进制里，
+   用户级 defaults 的 `SUAutomaticallyUpdate=1` 又覆盖了 Info.plist 的
+   `SUEnableAutomaticChecks=false`。于是 Sparkle 在 12/12 11:37 下载、11:45
+   装上了官方 26.1209，补丁、启动器、CODEX_HOME 全部丢失。
+2. **旧 `is_patched()` 把官方原版认成了自己人**。26.1201+ 官方 asar 本身就带
+   `providerScopedModelList` 标记，旧逻辑只查这个标记 → 判定「已打补丁」，
+   `--auto-update` 直接跳过重建（日志：`up to date ... no action`）。
+3. **安装器只看 `patch-state.json`**。marker 还停在上一次成功构建的 26.1201，
+   日志就写成「已同步至 26.1201」，没有核对副本自己的 Info.plist。
+
+**修法**：
+
+- `is_patched()` 先做**结构性身份校验**：bundle id 必须是
+  `com.steve233.codex-patched`、必须有 `ChatGPT.bin` 启动器，再谈 asar 补丁特征；
+- Sparkle 收口四处：`app.asar` 与 `CodexCLI` 二进制里的 appcast 地址都换成
+  **等长**的 `https://invalidx.invalid.invalid/...`（RFC 2606 保留域名，永远
+  解析失败）；Info.plist 写死 `SUFeedURL` 和三个自动更新开关；重建落地后再按
+  bundle id 写用户级 defaults、删 `SULastCheckTime` / 已见版本、清空 Sparkle
+  更新缓存；
+- 安装器改为核对副本**实际的** `CFBundleShortVersionString` 与
+  `CFBundleIdentifier`，marker 匹配不再单独作为成功依据；
+- 补丁代际升到 `20261212.1`，已有副本会在下次配置时强制重建一次。
+
+**验证**：重建后副本 26.1201.41126、bundle id `com.steve233.codex-patched`、
+`ChatGPT.bin` 存在、asar/CLI 里 appcast 命中数 0/0、三个 SU 开关均为 false、
+`codesign --verify --deep --strict` 通过。
+
+版本 **1.1.11.116**。
+
 ### v1.1.11.115 — Muse Ember 补进免费区，图例严格跟随图表窗口
 
 **现象**：Muse Ember 1.1 Free 已进入 Codex 模型目录，但第一张“模型配额列表”
