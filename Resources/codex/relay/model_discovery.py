@@ -521,6 +521,29 @@ def _quota_page_key():
     except Exception:
         return ""
 
+def _model_family(remote_id):
+    """Stable family key used only for display ordering (deepseek/glm/qwen/...)."""
+    s = str(remote_id or "").strip().lower()
+    m = re.match(r"[a-z]+", s)
+    if m:
+        return m.group(0)
+    return re.split(r"[-_.]", s, maxsplit=1)[0]
+
+def _group_ids_by_family(ids):
+    """Group same-family ids without inventing a global family ranking.
+
+    A family's position is the position of its first model in the existing
+    order; members stay in their original relative order inside the group.
+    """
+    rows = list(ids or [])
+    first = {}
+    for i, rid in enumerate(rows):
+        first.setdefault(_model_family(rid), i)
+    return [rid for _, rid in sorted(
+        enumerate(rows),
+        key=lambda pair: (first[_model_family(pair[1])], pair[0]),
+    )]
+
 def _load_prune_pending():
     """{bare_id: 首次发现缺席的时间戳}；读不到就当空。"""
     d = _read_json(PRUNE_PENDING_FILE, {})
@@ -1294,13 +1317,13 @@ def sync(force=False, dry_run=False):
     remote_membership = bool(rids)
     membership_prunable = remote_membership
     if remote_membership:
-        ids = list(rids)
+        ids = _group_ids_by_family(rids)
         save_cache(ids, LAST_REMOTE_CATALOG)
         _log(f"catalog source /zen/go/v1/models {len(ids)} chat ids")
     elif qids:
         # A quota-only fallback is good enough to bootstrap, but cannot prune:
         # the structured endpoint failure must never delete the last-good list.
-        ids = list(qids)
+        ids = _group_ids_by_family(qids)
         _log(f"catalog fallback quota page {len(ids)} ids (prune disabled)")
     else:
         # No membership source at all: use the last successful quota cache and
@@ -1310,6 +1333,7 @@ def sync(force=False, dry_run=False):
             ids = qc.get("ids") or []
             age = int(time.time() - qc.get("fetchedAt", 0))
             if ids and len(ids) >= 10:
+                ids = _group_ids_by_family(ids)
                 _log(f"quota fetch failed, use last quota cache {len(ids)} ids age {age}s (新模型等下次成功再进)")
                 membership_prunable = False
             else:
@@ -1325,6 +1349,7 @@ def sync(force=False, dry_run=False):
     except Exception:
         prev_zen = []
     zen_ids = fetch_zen_free_ids() if INCLUDE_ZEN else []
+    zen_ids = _group_ids_by_family(zen_ids)
     if not INCLUDE_ZEN:
         _log("Zen 模型：按设置跳过（含免费 Zen），并从 models.json 里剪掉已有条目")
     gone_zen = [i for i in prev_zen if i not in set(zen_ids)]
@@ -1522,11 +1547,39 @@ def sync(force=False, dry_run=False):
     sync_derived(to_keep + to_add, dry_run=dry_run, metadata_map=modelsdev_map)
 
     final_models = to_keep + to_add
-    if not dry_run and final_models:
+    # Re-assign priorities 1..N in the desired family-grouped order. Do this
+    # before the early-return check so a pure reorder is actually persisted.
+    quota_order = {rid: i for i, rid in enumerate(ids)}
+    zen_order = {rid: 100 + i for i, rid in enumerate(zen_ids)}
+    def prio_key(m):
+        slug = m.get("slug", "")
+        if slug.endswith("-zen"):
+            bare = slug[:-4]
+            return (zen_order.get(bare, 999), m.get("priority", 999))
+        bare = slug[:-3] if slug.endswith("-go") else slug
+        return (quota_order.get(bare, 999), m.get("priority", 999))
+
+    ordered_models = sorted(final_models, key=prio_key)
+    if configured_default:
+        default_index = next(
+            (i for i, m in enumerate(ordered_models) if m.get("slug") == configured_default),
+            None,
+        )
+        if default_index is not None and default_index > 0:
+            default_entry = ordered_models.pop(default_index)
+            ordered_models.insert(0, default_entry)
+            _log(f"catalog default {configured_default} moved to first priority")
+    original_order = [m.get("slug") for m in models]
+    desired_order = [m.get("slug") for m in ordered_models]
+    order_changed = original_order != desired_order
+    if order_changed and not to_add and not pruned:
+        _log("catalog family order changed; rewriting priorities")
+
+    if not dry_run and ordered_models:
         # A valid structured endpoint is authoritative. Failed/fallback fetches
         # must never shrink the baseline; a valid endpoint may, even when every
         # newly absent row is still inside the 12-hour grace window.
-        _save_catalog_baseline(final_models, allow_shrink=membership_prunable)
+        _save_catalog_baseline(ordered_models, allow_shrink=membership_prunable)
 
     if not to_add and not pruned:
         # 即使无增删，也可能有上下文/档位更新或悬停提示归一化
@@ -1535,6 +1588,7 @@ def sync(force=False, dry_run=False):
             + len(renamed_models)
             + len(removed_duplicates)
             + int(default_order_changed)
+            + int(order_changed)
         )
         if changed_fields == 0 and desc_norm == 0 and not catalog_recovered:
             _log("no new models to add and no prune")
@@ -1555,27 +1609,7 @@ def sync(force=False, dry_run=False):
         bak.write_bytes(MODELS_JSON.read_bytes())
         _log(f"backup -> {bak}")
 
-    j["models"] = to_keep + to_add
-    # re-assign priorities 1..N to keep order stable by quota order + Zen after Go
-    quota_order = {rid:i for i,rid in enumerate(ids)}
-    zen_order = {rid:100+i for i,rid in enumerate(zen_ids)}
-    def prio_key(m):
-        slug=m.get("slug","")
-        if slug.endswith("-zen"):
-            bare=slug[:-4]
-            return (zen_order.get(bare, 999), m.get("priority",999))
-        bare=slug[:-3] if slug.endswith("-go") else slug
-        return (quota_order.get(bare, 999), m.get("priority",999))
-    j["models"].sort(key=prio_key)
-    if configured_default:
-        default_index = next(
-            (i for i, m in enumerate(j["models"]) if m.get("slug") == configured_default),
-            None,
-        )
-        if default_index is not None and default_index > 0:
-            default_entry = j["models"].pop(default_index)
-            j["models"].insert(0, default_entry)
-            _log(f"catalog default {configured_default} moved to first priority")
+    j["models"] = ordered_models
     # re-number priorities sequentially
     for i,m in enumerate(j["models"], start=1):
         m["priority"]=i

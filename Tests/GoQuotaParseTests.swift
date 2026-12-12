@@ -145,6 +145,18 @@ func testFixture() {
     check(beam?.isUnlimited == true, "Beam Contributor 识别为限时免费")
     check(beam?.badge == "限区限免", "免费模型的限区 + 限时显示「限区限免」")
     check(rows.first?.slug == "kimi-k3", "按 Go 5h 请求数升序")
+    var closedFamilies = Set<String>()
+    var previousFamily: String?
+    var familyGrouped = true
+    for row in rows {
+        let family = GoQuotaRegistry.familyKey(row.slug)
+        if family != previousFamily {
+            if let previousFamily { closedFamilies.insert(previousFamily) }
+            if closedFamilies.contains(family) { familyGrouped = false; break }
+            previousFamily = family
+        }
+    }
+    check(familyGrouped, "同家族模型连续排列")
     check(!rows.contains(where: { $0.displayName.contains("$") }), "美元列不会混进模型名")
 }
 
@@ -201,6 +213,16 @@ func testCatalogSupplement() {
     check(merged.count == 2, "已有 slug 不重复追加")
     check(merged.first(where: { $0.slug == "muse-ember-1.1-free" })?.displayName == "Old duplicate",
           "Console 已存在时保留 Console 行")
+
+    let grouped = GoQuotaRegistry.mergeCatalogExtras([
+        GoQuota(slug: "kimi-k3", displayName: "Kimi K3",
+                requests5hByPlan: ["go": 98], monthlyUSDByPlan: ["go": 15]),
+        GoQuota(slug: "muse-spark-1.3-contributor", displayName: "Muse Spark 1.3",
+                requests5hByPlan: ["go": 45_300], monthlyUSDByPlan: ["go": 60]),
+    ], extra)
+    check(grouped.map(\.slug) == [
+        "kimi-k3", "muse-spark-1.3-contributor", "muse-ember-1.1-free",
+    ], "API 补入的 Muse Ember 与 Muse 家族相邻")
 }
 
 func testLive() {

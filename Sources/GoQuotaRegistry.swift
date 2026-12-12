@@ -94,18 +94,47 @@ struct GoQuota: Codable, Equatable, Identifiable {
 /// 表内同时包含 Go / Go Plus 的 5 小时估算请求和月度美元额度和。
 enum GoQuotaRegistry {
     static let suiteName = PlatformConfig.appGroupID
-    // v5（2026-12-12）：Console 只给付费额度；结构化模型接口补上尚未进入
-    // 配额页的限时免费聊天模型（首个案例：Muse Ember 1.1 Free）。
-    static let cacheKey = "go_quotas_json_v5"
-    static let cacheDateKey = "go_quotas_date_v5"
+    // v6（2026-12-12）：Console 只给付费额度；结构化模型接口补上免费聊天模型，
+    // 并按家族重排，避免旧 v5 缓存继续沿用穿插顺序。
+    static let cacheKey = "go_quotas_json_v6"
+    static let cacheDateKey = "go_quotas_date_v6"
     static let ttl: TimeInterval = 6 * 3600
 
     /// 离线 / 首装快照。联网后由 Console 整表替换。
-    static let fallbackQuotas: [GoQuota] = GoQuotaFallback.all
+    static var fallbackQuotas: [GoQuota] {
+        groupedByFamily(GoQuotaFallback.all)
+    }
 
     private static let logger = Logger(subsystem: "com.steve233.opencodego", category: "GoQuota")
     private static let consoleURL = URL(string: "https://opencode.ai/console/go")!
     private static let catalogURL = URL(string: "https://opencode.ai/zen/go/v1/models")!
+
+    static func familyKey(_ slug: String) -> String {
+        var out = ""
+        for ch in slug.lowercased() {
+            guard ch.isLetter else { break }
+            out.append(ch)
+        }
+        return out.isEmpty ? slug.lowercased() : out
+    }
+
+    /// Same-family rows stay adjacent. Family order is the order in which each
+    /// family first appears in the input; members keep their relative order.
+    static func groupedByFamily(_ rows: [GoQuota]) -> [GoQuota] {
+        var firstSeen: [String: Int] = [:]
+        for (i, row) in rows.enumerated() {
+            if firstSeen[familyKey(row.slug)] == nil {
+                firstSeen[familyKey(row.slug)] = i
+            }
+        }
+        return rows.enumerated().sorted { lhs, rhs in
+            let lf = familyKey(lhs.element.slug)
+            let rf = familyKey(rhs.element.slug)
+            let lo = firstSeen[lf, default: lhs.offset]
+            let ro = firstSeen[rf, default: rhs.offset]
+            return lo == ro ? lhs.offset < rhs.offset : lo < ro
+        }.map(\.element)
+    }
 
     // MARK: Cache
 
@@ -193,7 +222,7 @@ enum GoQuotaRegistry {
         for model in extras where existing.insert(model.slug.lowercased()).inserted {
             merged.append(model)
         }
-        return merged
+        return groupedByFamily(merged)
     }
 
     private static func fetchFreeCatalog() async -> [GoQuota] {
@@ -380,11 +409,12 @@ enum GoQuotaRegistry {
         }
 
         guard result.count >= 10 else { return nil }
-        return result.sorted {
+        let byRequests = result.sorted {
             let l = $0.requests5h(for: .go) ?? Int.max
             let r = $1.requests5h(for: .go) ?? Int.max
             return l == r ? $0.displayName < $1.displayName : l < r
         }
+        return groupedByFamily(byRequests)
     }
 
     /// 旧版 Docs 表：Model | 每5小时 | 每周 | 每月。仅为兼容历史 fixture。
@@ -442,9 +472,10 @@ enum GoQuotaRegistry {
         }
         // 需至少 10 行才认为成功，避免误抓小表；不足就返回 nil，调用方继续用缓存
         guard result.count >= 10 else { return nil }
-        return result.sorted {
+        let byRequests = result.sorted {
             ($0.requests5h(for: .go) ?? Int.max) < ($1.requests5h(for: .go) ?? Int.max)
         }
+        return groupedByFamily(byRequests)
     }
 
     static func normalize(_ display: String) -> String {

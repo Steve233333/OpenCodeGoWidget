@@ -308,6 +308,49 @@ def t_fetch_remote_filters_non_chat_and_keeps_metadata():
         md.urllib.request.build_opener = orig
         md.LAST_REMOTE_CATALOG = []
 
+def t_family_grouping_preserves_first_family_order():
+    raw = [
+        "deepseek-v4.1-flash", "glm-5.3", "deepseek-v4-pro",
+        "qwen3.8-max", "glm-5.3-flash", "qwen4-max",
+        "mimo-v2.6-flash", "kimi-k3",
+    ]
+    grouped = md._group_ids_by_family(raw)
+    assert grouped == [
+        "deepseek-v4.1-flash", "deepseek-v4-pro",
+        "glm-5.3", "glm-5.3-flash",
+        "qwen3.8-max", "qwen4-max",
+        "mimo-v2.6-flash", "kimi-k3",
+    ], grouped
+    families = [md._model_family(x) for x in grouped]
+    first_seen = []
+    for family in families:
+        if family not in first_seen:
+            first_seen.append(family)
+    assert families == sorted(
+        families, key=lambda family: first_seen.index(family)
+    ), families
+
+def t_sync_persists_family_reorder_without_add_or_prune():
+    ids = [
+        "deepseek-v4.1-flash", "glm-5.3", "deepseek-v4-pro", "glm-5.4",
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        seed = [_catalog_model(name + "-go") for name in ids]
+        for i, entry in enumerate(seed, start=1):
+            entry["priority"] = i
+        saved = _setup_catalog_env(td, seed, ids, live=True)
+        try:
+            md.fetch_remote_ids = lambda timeout=10: list(ids)
+            md.fetch_modelsdev = lambda timeout=10: {}
+            md.sync(force=True)
+            got = [m["slug"] for m in json.loads(md.MODELS_JSON.read_text())["models"]]
+            assert got == [
+                "deepseek-v4.1-flash-go", "deepseek-v4-pro-go",
+                "glm-5.3-go", "glm-5.4-go",
+            ], got
+        finally:
+            _restore_catalog_env(saved)
+
 # ---------- display -> id normalization ----------
 
 def t_norm_display_fuzz():
