@@ -526,11 +526,12 @@ code = text[start:end]
 work.mkdir(parents=True)
 asar = work / 'webview.asar'
 plist = work / 'Info.plist'
-content = b'prefix;let enabled=x?.get("enable_i18n",!1);suffix'
+content = (
+    b'prefix;let enabled=x?.get("enable_i18n",!1);'
+    b'function s(e,t,n,a){return null!=(a?.phase==="commentary"?'
+    b'(0,i._)(e,t):void 0)?{content:"",removed:!0}:(0,r.Dk)(n?.(e)??e,t,a)}suffix'
+)
 content_hash = hashlib.sha256(content).hexdigest()
-patched_content_hash = hashlib.sha256(
-    content.replace(b'get("enable_i18n",!1)', b'get("enable_i18n",!0)')
-).hexdigest()
 header_obj = {
     'files': {
         'main.js': {
@@ -576,6 +577,8 @@ patched = asar.read_bytes()
 assert len(patched) == len(raw), 'webview fixture size changed'
 assert b'get("enable_i18n",!1)' not in patched, 'false→true replacement missing'
 assert b'get("enable_i18n",!0)' in patched, 'false→true replacement result missing'
+assert b'.phase==="commentary"' not in patched, 'browser phase gate not removed'
+assert b'browser-phase-patch' in patched, 'browser phase patch marker missing'
 _, new_header_size, _, new_json_size = struct.unpack('<IIII', patched[:16])
 new_header = patched[16:16 + new_json_size]
 expected_hash = hashlib.sha256(new_header).hexdigest()
@@ -585,14 +588,14 @@ actual_hash = pl['ElectronAsarIntegrity']['Resources/webview.asar']['hash']
 assert actual_hash == expected_hash, 'webview plist header hash not refreshed'
 parsed = json.loads(new_header.decode('utf-8'))
 entry = parsed['files']['main.js']
-assert entry['integrity']['hash'] == patched_content_hash, (
-    'webview per-file hash not refreshed'
-)
+payload = patched[8 + new_header_size:8 + new_header_size + int(entry['size'])]
+assert entry['integrity']['hash'] == hashlib.sha256(payload).hexdigest(), (
+    'webview per-file hash not refreshed')
 assert new_header_size == header_size, 'webview header size changed'
-print('ok   26.1201 webview.asar：二进制载荷不干扰解析，i18n 和完整性哈希均已刷新')
+print('ok   26.1201 webview.asar：i18n、browser-complete 和完整性哈希均已刷新')
 PY
 then
-  ok "26.1201 webview.asar 端到端：i18n 替换、JSON 解析和完整性刷新"
+  ok "26.1201 webview.asar 端到端：i18n、browser-complete 和完整性刷新"
 else
   bad "26.1201 webview.asar 端到端回归"
 fi
@@ -615,7 +618,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261212.2"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261213.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \

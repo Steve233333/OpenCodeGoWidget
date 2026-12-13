@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261212.2"
+PATCH_REVISION="20261213.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -385,7 +385,7 @@ build_patched() {
     # its plist archive hash, then let the app.asar block below recompute the
     # combined framework digest from both asar entries.
     if ! python3 -u - "$webview_asar" "$plist" >>"$LOG" 2>&1 <<'PYEOF'
-import hashlib, json, os, plistlib, struct, sys
+import hashlib, json, os, plistlib, re, struct, sys
 
 asar, plist = sys.argv[1], sys.argv[2]
 with open(asar, 'rb') as f:
@@ -408,6 +408,34 @@ if count:
     print('offline i18n default (webview.asar): 1 occurrence(s) patched')
 else:
     print('offline i18n default (webview.asar): already patched or source absent - skipped')
+
+# 26.1201 moved the ::browser-complete parser into webview.asar too. Remove
+# its commentary-phase gate; ordinary text still returns undefined, so only
+# the internal completion marker changes rendering.
+BROWSER_GATE_RE = re.compile(
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\?\.phase==="commentary"\?'
+    rb'\(0,([A-Za-z_$][A-Za-z0-9_$]*)\._\)'
+    rb'\(([A-Za-z_$][A-Za-z0-9_$]*),([A-Za-z_$][A-Za-z0-9_$]*)\):void 0'
+)
+browser_hits = list(BROWSER_GATE_RE.finditer(buf))
+assert len(browser_hits) <= 1, (
+    'webview browser-complete phase gate: found %d, expected at most 1'
+    % len(browser_hits))
+if not browser_hits:
+    print('webview browser-complete phase gate: source pattern not present - skipped')
+else:
+    browser = browser_hits[0]
+    browser_old = browser.group(0)
+    assert b'{content:"",removed:!0}' in buf[browser.end():browser.end() + 250], (
+        'webview browser-complete parser consumer not found nearby')
+    browser_new = b'(0,%s._)(%s,%s)/*browser-phase-patch*/' % (
+        browser.group(2), browser.group(3), browser.group(4))
+    assert len(browser_new) <= len(browser_old), (
+        'webview browser-complete replacement too long (%d > %d)'
+        % (len(browser_new), len(browser_old)))
+    buf[browser.start():browser.end()] = (
+        browser_new + b' ' * (len(browser_old) - len(browser_new)))
+    print('webview browser-complete phase gate removed')
 
 def walk(node, prefix=''):
     out = []
