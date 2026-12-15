@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.126.dmg">
+  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.127.dmg">
     <img src="https://img.shields.io/badge/下载-DMG%20安装包-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="DMG">
   </a>
   &nbsp;
-  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.126.zip">
+  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.127.zip">
     <img src="https://img.shields.io/badge/下载-ZIP%20免安装-34C759?style=for-the-badge&logo=apple&logoColor=white" alt="ZIP">
   </a>
 </p>
@@ -102,8 +102,8 @@ API Key 存在 macOS Keychain，workspace 凭据存在 App Group 本地存储，
 
 ## 下载直链
 
-- DMG：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.126.dmg>
-- ZIP：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.126.zip>
+- DMG：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.127.dmg>
+- ZIP：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.127.zip>
 - 历史版本：<https://github.com/Steve233333/OpenCodeGoWidget/releases>
 
 首次打开如果提示「未验证开发者」，右键应用选「打开」即可。
@@ -118,12 +118,20 @@ API Key 存在 macOS Keychain，workspace 凭据存在 App Group 本地存储，
 
 > 完整历史见 [CHANGELOG.md](CHANGELOG.md)。下面列出较新的版本。
 
-### v1.1.11.126 — 修复不带 VPN 时内嵌浏览器与引用入口消失
+### v1.1.11.127 — 修复浏览器标签页引用入口离线消失
+
+把标签页建议单独依赖的 Statsig 门 `2521882900` 同样接到已有离线回退的侧边栏
+主门，不挂 VPN 时加号/搜索里的已打开标签页（Tabs）也会出现并可引用；
+线上明确关闭时仍生效。补丁代际 `20261215.5`。
+
+版本 **1.1.11.127 (111127)**。
+
+### v1.1.11.126 — 修复不带 VPN 时内嵌浏览器与 CUA 工具消失
 
 把 Codex 26.1201 的浏览器/CUA rollout gate 接到已做离线回退的侧边栏主门，
 并去掉 Statsig loading 对桌面功能上报的阻塞；不挂 VPN 启动时主进程也会
-收到浏览器可用并启动 `cua_repl`，加号里的浏览器引用入口随之恢复。
-补丁代际 `20261215.4`。
+收到浏览器可用并启动 `cua_repl`，加号里的“浏览器”“电脑”插件入口随之恢复。
+补丁代际 `20261215.4`；独立的标签页引用门由 `1.1.11.127` 补齐。
 
 版本 **1.1.11.126 (111126)**。
 

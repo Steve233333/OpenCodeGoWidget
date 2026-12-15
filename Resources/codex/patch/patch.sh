@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261215.4"
+PATCH_REVISION="20261215.5"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -557,6 +557,7 @@ else:
 # 模型只能回答“没有内嵌浏览器”，加号里的浏览器引用入口也会缺失。
 #
 # 这里把这四个 rollout 门接到已有离线回退的侧边栏主门 3085093835，
+# 同时把 @/加号里“Tabs / 引用浏览器标签页”的 2521882900 门也接过去，
 # 并去掉 Statsig loading 及站点接口加载对整包功能上报的阻塞。在线时
 # 主门明确返回 false 仍会关闭；离线未识别时保持可用。
 WEBVIEW_OFFLINE_FALLBACK_PATCHES = [
@@ -579,6 +580,11 @@ WEBVIEW_OFFLINE_FALLBACK_PATCHES = [
         b'ee=(0,eE.Zj)("1892382740")',
         b'ee=(0,eE.Zj)("3085093835")',
         'browserUseTinysky gate',
+    ),
+    (
+        b'"2521882900"',
+        b'"3085093835"',
+        'browser tab mention gate',
     ),
     (
         b'd||ef.isLoading',
