@@ -146,6 +146,25 @@ def _rewrite_model_compat(parsed):
 
 
 
+def _strip_trace_id(parsed):
+    """Drop Codex telemetry trace ids that strict upstream APIs reject."""
+    if not isinstance(parsed, dict):
+        return False
+    removed = []
+    containers = [parsed]
+    metadata = parsed.get("client_metadata")
+    if isinstance(metadata, dict):
+        containers.append(metadata)
+    for container in containers:
+        for key in ("trace_id", "traceId"):
+            if key in container:
+                container.pop(key, None)
+                removed.append(key)
+    if removed:
+        _log("[relay] stripped unsupported trace_id telemetry before upstream")
+    return bool(removed)
+
+
 def _rewrite_zen_model(parsed):
     """Strip the trailing "-zen" suffix for Zen free models. Returns True if the
     body was rewritten so the caller re-serializes it.
@@ -229,6 +248,7 @@ class RequestPipelineMixin:
         返回 (body, zen_changed, go_changed)；逻辑与搬移前逐行一致。
         """
         if isinstance(parsed, dict):
+            trace_changed = _strip_trace_id(parsed)
             model_changed = _rewrite_model_compat(parsed)
             zen_changed = _rewrite_zen_model(parsed)
             go_changed = _rewrite_go_model(parsed)
@@ -332,6 +352,7 @@ class RequestPipelineMixin:
                         parsed["reasoning"]["effort"] = clamped
                         reasoning_changed = True
             if (model_changed or zen_changed or go_changed or tools_changed or verbosity_changed
+                    or trace_changed
                     or synth_changed or proactive_changed or wsc_changed or ac_changed
                     or fca_changed or fco_changed or cid_changed or pair_changed or id_changed or reasoning_history_changed
                     or id_prefix_changed or req_changed or reasoning_changed

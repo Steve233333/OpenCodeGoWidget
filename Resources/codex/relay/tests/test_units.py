@@ -229,6 +229,33 @@ def t_coerce_float_nested_and_preserve():
     assert obj["t"] == 0.5 and obj["s"] == "30000.0" and obj["flag"] is True and obj["n"] is None
 
 
+def t_strip_unsupported_trace_id():
+    """Codex telemetry ids must not reach strict Responses upstreams."""
+    parsed = {
+        "model": "deepseek-v4.1-flash-go",
+        "trace_id": "42e2ce9c9910dfec91bdbac1eb26b1dc",
+        "traceId": "camel-case",
+        "client_metadata": {"trace_id": "nested", "keep": "yes"},
+        "input": [{"type": "message", "role": "user", "content": "hi"}],
+    }
+    assert vp._pipeline._strip_trace_id(parsed) is True
+    assert "trace_id" not in parsed and "traceId" not in parsed
+    assert parsed["client_metadata"] == {"keep": "yes"}
+    assert vp._pipeline._strip_trace_id(parsed) is False
+
+
+def t_prepare_strips_unsupported_trace_id():
+    parsed = {
+        "model": "deepseek-v4.1-flash-go",
+        "trace_id": "42e2ce9c9910dfec91bdbac1eb26b1dc",
+        "stream": False,
+        "input": [{"type": "message", "role": "user", "content": "hi"}],
+    }
+    body, _, _ = __import__("asyncio").run(
+        vp.RequestPipelineMixin()._prepare_parsed_request(parsed, b"{}"))
+    assert b"trace_id" not in body
+
+
 def t_coerce_float_passthrough():
     healthy = '{"yield_time_ms": 30000, "cmd": "ls"}'
     assert vp._coerce_float_ints_in_args_str(healthy) == healthy
