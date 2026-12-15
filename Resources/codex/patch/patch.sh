@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261213.1"
+PATCH_REVISION="20261215.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -436,6 +436,75 @@ else:
     buf[browser.start():browser.end()] = (
         browser_new + b' ' * (len(browser_old) - len(browser_new)))
     print('webview browser-complete phase gate removed')
+
+# 26.1201 sidebar: 3085093835 is the master gate for the rail/contextual
+# sidebar. Offline starts can only see a stale Statsig cache that predates the
+# gate, which makes the app fall back to the legacy layout. Default the gate
+# to enabled only when there is no recognized evaluation for it; an explicit
+# server-side false stays false. The current cX6x.wc fallback is an empty stub,
+# so dropping it here changes no other gate. E is made undefined-safe with the
+# same byte length.
+SIDEBAR_GATE_OLD = (
+    b'function _(e,t){return e?.getFeatureGate(t,{disableExposureLog:!0})'
+    b'.value??(0,o.wc)(t)?.value??!1}'
+)
+SIDEBAR_GATE_NEW = (
+    b'function _(e,t,r=e?.getFeatureGate(t,{disableExposureLog:!0}))'
+    b'{return E(r)?r.value:3085093835==t}'
+)
+SIDEBAR_E_OLD = (
+    b'function E(e){return"LocalOverride"===e.details.reason||'
+    b'e.details.reason?.endsWith(":Recognized")===!0}'
+)
+SIDEBAR_E_NEW = (
+    b'function E(e){return"LocalOverride"===e?.details.reason||'
+    b'!!e?.details.reason?.endsWith(":Recognized")}'
+)
+sidebar_gate_count = buf.count(SIDEBAR_GATE_OLD)
+assert sidebar_gate_count <= 1, (
+    'webview sidebar gate fallback: found %d, expected at most 1'
+    % sidebar_gate_count)
+if sidebar_gate_count:
+    assert buf.count(SIDEBAR_E_OLD) == 1, (
+        'webview sidebar gate fallback: E helper not found')
+    assert b'wc:function(e){}' in buf, (
+        'webview sidebar gate fallback: local gate fallback is no longer a stub')
+    assert b'"3085093835"' in buf, (
+        'webview sidebar gate fallback: expected gate id absent')
+    assert len(SIDEBAR_GATE_NEW) <= len(SIDEBAR_GATE_OLD), (
+        'webview sidebar gate fallback: replacement too long (%d > %d)'
+        % (len(SIDEBAR_GATE_NEW), len(SIDEBAR_GATE_OLD)))
+    idx = buf.find(SIDEBAR_GATE_OLD)
+    buf[idx:idx + len(SIDEBAR_GATE_OLD)] = (
+        SIDEBAR_GATE_NEW
+        + b' ' * (len(SIDEBAR_GATE_OLD) - len(SIDEBAR_GATE_NEW)))
+    eidx = buf.find(SIDEBAR_E_OLD)
+    buf[eidx:eidx + len(SIDEBAR_E_OLD)] = (
+        SIDEBAR_E_NEW
+        + b' ' * (len(SIDEBAR_E_OLD) - len(SIDEBAR_E_NEW)))
+    print('webview sidebar gate fallback: missing gate now defaults on')
+else:
+    print('webview sidebar gate fallback: source pattern not present - skipped')
+
+# API-key startup: CodexStatsigProvider returned a loading screen while the
+# Statsig client initialized, and on a disconnected machine initializeAsync()
+# waits for the network timeout (~35s locally). Render immediately while the
+# client initializes in the background; only wait for a user-identity mismatch
+# once initialization has completed. (!q && !z) keeps the same byte length.
+STARTUP_GATE_OLD = b'q||!z){let e,t="CodexStatsigProvider.async"'
+STARTUP_GATE_NEW = b'!z&!q){let e,t="CodexStatsigProvider.async"'
+startup_gate_count = buf.count(STARTUP_GATE_OLD)
+assert startup_gate_count <= 1, (
+    'webview Statsig startup: found %d, expected at most 1'
+    % startup_gate_count)
+if startup_gate_count:
+    assert len(STARTUP_GATE_OLD) == len(STARTUP_GATE_NEW), (
+        'webview Statsig startup: replacement length mismatch')
+    idx = buf.find(STARTUP_GATE_OLD)
+    buf[idx:idx + len(STARTUP_GATE_OLD)] = STARTUP_GATE_NEW
+    print('webview Statsig startup: render before initialization patched')
+else:
+    print('webview Statsig startup: source pattern not present - skipped')
 
 def walk(node, prefix=''):
     out = []

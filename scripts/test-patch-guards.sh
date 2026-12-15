@@ -529,7 +529,14 @@ plist = work / 'Info.plist'
 content = (
     b'prefix;let enabled=x?.get("enable_i18n",!1);'
     b'function s(e,t,n,a){return null!=(a?.phase==="commentary"?'
-    b'(0,i._)(e,t):void 0)?{content:"",removed:!0}:(0,r.Dk)(n?.(e)??e,t,a)}suffix'
+    b'(0,i._)(e,t):void 0)?{content:"",removed:!0}:(0,r.Dk)(n?.(e)??e,t,a)}'
+    b'function _(e,t){return e?.getFeatureGate(t,{disableExposureLog:!0})'
+    b'.value??(0,o.wc)(t)?.value??!1}'
+    b'function E(e){return"LocalOverride"===e.details.reason||'
+    b'e.details.reason?.endsWith(":Recognized")===!0}'
+    b'var st={wc:function(e){}};"3085093835";'
+    b'q||!z){let e,t="CodexStatsigProvider.async"+(q?"":".update");return e}'
+    b'suffix'
 )
 content_hash = hashlib.sha256(content).hexdigest()
 header_obj = {
@@ -579,6 +586,15 @@ assert b'get("enable_i18n",!1)' not in patched, 'false→true replacement missin
 assert b'get("enable_i18n",!0)' in patched, 'false→true replacement result missing'
 assert b'.phase==="commentary"' not in patched, 'browser phase gate not removed'
 assert b'browser-phase-patch' in patched, 'browser phase patch marker missing'
+assert b'function _(e,t,r=e?.getFeatureGate(t,{disableExposureLog:!0}))' in patched, (
+    'sidebar gate fallback not patched')
+assert b'3085093835==t' in patched, 'sidebar gate fallback marker missing'
+assert b'!!e?.details.reason?.endsWith(":Recognized")' in patched, (
+    'sidebar E helper not made undefined-safe')
+assert b'q||!z){let e,t="CodexStatsigProvider.async"' not in patched, (
+    'Statsig startup still blocks first render')
+assert b'!z&!q){let e,t="CodexStatsigProvider.async"' in patched, (
+    'Statsig startup non-blocking patch missing')
 _, new_header_size, _, new_json_size = struct.unpack('<IIII', patched[:16])
 new_header = patched[16:16 + new_json_size]
 expected_hash = hashlib.sha256(new_header).hexdigest()
@@ -592,10 +608,10 @@ payload = patched[8 + new_header_size:8 + new_header_size + int(entry['size'])]
 assert entry['integrity']['hash'] == hashlib.sha256(payload).hexdigest(), (
     'webview per-file hash not refreshed')
 assert new_header_size == header_size, 'webview header size changed'
-print('ok   26.1201 webview.asar：i18n、browser-complete 和完整性哈希均已刷新')
+print('ok   26.1201 webview.asar：i18n、browser-complete、侧边栏回退、快速启动和完整性哈希均已刷新')
 PY
 then
-  ok "26.1201 webview.asar 端到端：i18n、browser-complete 和完整性刷新"
+  ok "26.1201 webview.asar 端到端：i18n、browser-complete、侧边栏回退、快速启动和完整性刷新"
 else
   bad "26.1201 webview.asar 端到端回归"
 fi
@@ -618,7 +634,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261213.1"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261215.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \

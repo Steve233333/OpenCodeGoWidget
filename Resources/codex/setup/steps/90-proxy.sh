@@ -62,15 +62,19 @@ if [[ "$USE_PROXY" -eq 1 ]]; then
   # 2026-09-19：python.org 的 Python 没跑过 "Install Certificates.command" 时没有 CA 根证书，
   # 代理所有 HTTPS 会 SSL: CERTIFICATE_VERIFY_FAILED（Codex 侧只看到 502，很难查）。
   # 能自动跑官方修复脚本就跑一次，别让用户自己去 /Applications 里双击。
-  for _certcmd in /Applications/Python\ 3.*/Install\ Certificates.command; do
-    if [[ -x "$_certcmd" ]]; then
-      if "$_certcmd" >>"$LOG" 2>&1; then
-        log "已自动运行 Python 证书修复：$(basename "$(dirname "$_certcmd")")"
-      else
-        log "WARN: Python 证书修复脚本执行失败（代理会走 /etc/ssl/cert.pem 兜底）"
+  # 测试隔离（ONECLICK_TEST_ISOLATED=1）不碰系统级 Python、launchd 或外网：
+  # 为了让安装器鲁莽测试可以安全地反复运行，绝不能把副作用带到真实机器。
+  if [[ "${ONECLICK_TEST_ISOLATED:-0}" != "1" ]]; then
+    for _certcmd in /Applications/Python\ 3.*/Install\ Certificates.command; do
+      if [[ -x "$_certcmd" ]]; then
+        if "$_certcmd" >>"$LOG" 2>&1; then
+          log "已自动运行 Python 证书修复：$(basename "$(dirname "$_certcmd")")"
+        else
+          log "WARN: Python 证书修复脚本执行失败（代理会走 /etc/ssl/cert.pem 兜底）"
+        fi
       fi
-    fi
-  done
+    done
+  fi
   # 2026-09-23（Phase 5）：挑解释器 / 写 plist / 起服务 / 探活**只有一份实现** = ensure-relay.sh。
   # 以前这里用 `command -v python3` 挑解释器：App 点「配置」时 PATH 很干净，命中的是
   # /usr/bin/python3（Xcode 自带的 3.9），刚升完 macOS 27 它一时起不来 → 代理 5 分钟没监听 →
@@ -117,7 +121,7 @@ if [[ "$USE_PROXY" -eq 1 ]]; then
   log "Go 发现任务用的解释器：$PY_BIN"
 
   # Go 模型自动发现（quota 表 6h + 启动，跟表自动同步，限免自动识别）
-  if [[ "$HAS_GO" -eq 1 ]]; then
+  if [[ "$HAS_GO" -eq 1 && "${ONECLICK_TEST_ISOLATED:-0}" != "1" ]]; then
     DISCOVERY_PLIST="$HOME/Library/LaunchAgents/com.steve233.go-model-discovery.plist"
     cat > "$DISCOVERY_PLIST" <<EOF2
 <?xml version="1.0" encoding="UTF-8"?>
@@ -152,6 +156,8 @@ EOF2
     # 不联网、不改模型列表。以前这一步要等 6 小时定时任务，切模型后档位/上下文会暂时对不上。
     "$PY_BIN" "$RELAY_DIR/model_discovery.py" --sync-derived >>"$LOG" 2>&1 || log "WARN: 档位表重算失败，详见 $RELAY_DIR/discovery.err.log"
     log "配额表同步步骤结束"
+  elif [[ "$HAS_GO" -eq 1 ]]; then
+    log "测试隔离：跳过 Go 模型自动发现、launchd 挂载与首次联网同步"
   fi
 else
   log "无需本地代理（纯官方 DeepSeek 直连）"
@@ -161,9 +167,11 @@ else
   # 之后加回 Go Key 再点配置，这两项会自动重新安装。
   STALE_PROXY_PLIST="$HOME/Library/LaunchAgents/com.agent-relay.plist"
   STALE_DISCOVERY_PLIST="$HOME/Library/LaunchAgents/com.steve233.go-model-discovery.plist"
-  launchctl bootout "gui/$(id -u)" "$STALE_PROXY_PLIST" 2>/dev/null || launchctl unload "$STALE_PROXY_PLIST" 2>/dev/null || true
-  launchctl bootout "gui/$(id -u)/com.steve233.go-model-discovery" 2>/dev/null || true
-  launchctl bootout "gui/$(id -u)" "$STALE_DISCOVERY_PLIST" 2>/dev/null || launchctl unload "$STALE_DISCOVERY_PLIST" 2>/dev/null || true
+  if [[ "${ONECLICK_TEST_ISOLATED:-0}" != "1" ]]; then
+    launchctl bootout "gui/$(id -u)" "$STALE_PROXY_PLIST" 2>/dev/null || launchctl unload "$STALE_PROXY_PLIST" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)/com.steve233.go-model-discovery" 2>/dev/null || true
+    launchctl bootout "gui/$(id -u)" "$STALE_DISCOVERY_PLIST" 2>/dev/null || launchctl unload "$STALE_DISCOVERY_PLIST" 2>/dev/null || true
+  fi
   rm -f "$STALE_PROXY_PLIST" "$STALE_DISCOVERY_PLIST"
   log "已停用残留的本地代理与 Go 模型自动发现"
 fi

@@ -2,7 +2,7 @@
 """Installer & Patch 鲁莽性测试
 Run: python3 tests/test_installer_patch_robust.py
 """
-import os, sys, tempfile, pathlib, subprocess, json, re, shutil, shlex
+import os, sys, tempfile, pathlib, subprocess, json, re, shutil, shlex, contextlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "../../../../.."))
@@ -20,6 +20,8 @@ if not os.path.exists(INSTALLER):
             break
 
 PASS, FAIL = [], []
+REAL_HOME = os.path.realpath(os.path.expanduser("~"))
+TEMP_ROOT = os.path.realpath(tempfile.gettempdir())
 
 def check(name, fn):
     try:
@@ -35,7 +37,65 @@ def check(name, fn):
         print(f"  FAIL {name}: {e!r}")
         import traceback; traceback.print_exc()
 
-def run_installer(env, args):
+@contextlib.contextmanager
+def isolated_home(seed_existing=False):
+    """创建一个绝不可能误伤真实用户的 HOME，并自动清理。"""
+    home = pathlib.Path(tempfile.mkdtemp(prefix="opencodego-installer-test-", dir=TEMP_ROOT))
+    for rel in (
+        ".codex-deepseek",
+        ".codex/picker-patch",
+        ".config/agent-relay",
+        "Library/LaunchAgents",
+        "Library/Logs",
+    ):
+        (home / rel).mkdir(parents=True, exist_ok=True)
+
+    fakebin = home / "fakebin"
+    fakebin.mkdir()
+    stubs = {
+        # 安装器在 --skip-proxy-start 下仍会处理 discovery plist；测试时绝不能碰真实 launchd。
+        "launchctl": '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/.fake-launchctl.log"\nexit 0\n',
+        "osascript": "#!/bin/sh\nexit 0\n",
+        "lsof": "#!/bin/sh\nexit 1\n",
+    }
+    for name, body in stubs.items():
+        p = fakebin / name
+        p.write_text(body, encoding="utf-8")
+        p.chmod(0o755)
+
+    if seed_existing:
+        (home / ".config/agent-relay/env").write_text(
+            "ZEN_API_KEY=sk-existing-go-key-0123456789abcdef\nLANG=zh\n",
+            encoding="utf-8",
+        )
+        (home / ".codex/picker-patch/.keychain-pass").write_text("testpass123\n", encoding="utf-8")
+    try:
+        yield home
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def base_env(home):
+    """只允许临时 HOME，并抹掉宿主环境里的凭证变量。"""
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    env["ONECLICK_TEST_ISOLATED"] = "1"
+    for key in ("ONECLICK_GO_KEY", "ONECLICK_DS_KEY", "ONECLICK_GLM_KEY", "ONECLICK_PASS"):
+        env.pop(key, None)
+    env["PATH"] = str(home / "fakebin") + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def run_installer(home, args, extra_env=None):
+    """运行安装器；任何非隔离 HOME 都直接拒绝，防止再碰真机配置。"""
+    resolved = os.path.realpath(str(home))
+    assert resolved != REAL_HOME, f"refusing to run installer against real HOME: {resolved}"
+    assert os.path.commonpath([resolved, TEMP_ROOT]) == TEMP_ROOT, (
+        f"refusing to run installer against non-temp HOME: {resolved}"
+    )
+    env = base_env(home)
+    if extra_env:
+        env.update(extra_env)
     # run with timeout 15, capture
     proc = subprocess.Popen(["/bin/zsh", INSTALLER] + args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
@@ -46,111 +106,102 @@ def run_installer(env, args):
         return 124, out
     return proc.returncode, out
 
-def base_env():
-    env = os.environ.copy()
-    # keep PATH etc
-    return env
-
 # ---------- installer edge ----------
 
 def t_installer_empty_keys_noninteractive():
     # No keys at all should die only if no existing install; if existing exists it reuses and succeeds
     # Test isolated HOME with no existing files to ensure correct failure
-    import tempfile
-    with tempfile.TemporaryDirectory() as td:
-        env = base_env()
-        env["HOME"] = td
-        env["ONECLICK_GO_KEY"] = ""
-        env["ONECLICK_DS_KEY"] = ""
-        env["ONECLICK_GLM_KEY"] = ""
-        env["ONECLICK_PASS"] = "testpass123"
-        rc, out = run_installer(env, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
+    with isolated_home() as home:
+        rc, out = run_installer(
+            home,
+            ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+            {"ONECLICK_GO_KEY": "", "ONECLICK_DS_KEY": "", "ONECLICK_PASS": "testpass123"},
+        )
         # Should fail because no existing keys to reuse
         assert rc != 0
         assert "至少需要" in out or "need" in out.lower() or "GO" in out
     # With existing install, empty should succeed (reuse)
-    env = base_env()
-    env["ONECLICK_GO_KEY"] = ""
-    env["ONECLICK_DS_KEY"] = ""
-    env["ONECLICK_GO_KEY"] = ""  # will reuse existing
-    env["ONECLICK_PASS"] = "testpass123"
-    # If existing exists, check that it doesn't fail on "至少需要"
-    # We don't assert rc, just that it doesn't crash trap
-    rc2, out2 = run_installer(env, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
-    assert isinstance(out2, str)
+    with isolated_home(seed_existing=True) as home:
+        rc2, out2 = run_installer(
+            home,
+            ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+            {"ONECLICK_GO_KEY": "", "ONECLICK_DS_KEY": "", "ONECLICK_PASS": "testpass123"},
+        )
+        assert rc2 == 0, f"existing key reuse failed: {out2[-600:]}"
+        assert (home / ".codex-deepseek/config.toml").is_file()
 
 def t_installer_short_go_key_rejected():
-    env = base_env()
-    env["ONECLICK_GO_KEY"] = "short"
-    env["ONECLICK_DS_KEY"] = ""
-    env["ONECLICK_PASS"] = "validpass"
-    rc, out = run_installer(env, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
+    with isolated_home() as home:
+        rc, out = run_installer(
+            home,
+            ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+            {"ONECLICK_GO_KEY": "short", "ONECLICK_DS_KEY": "", "ONECLICK_PASS": "validpass"},
+        )
     assert rc != 0
     assert "过短" in out or "invalid" in out.lower() or "长度" in out
 
 def t_installer_simple_pass_allowed():
-    env = base_env()
-    # use existing Go if available, else dummy long
-    existing = ""
-    try:
-        if os.path.exists(os.path.expanduser("~/.config/agent-relay/env")):
-            txt = open(os.path.expanduser("~/.config/agent-relay/env")).read()
-            m = re.search(r'ZEN_API_KEY=(\S+)', txt)
-            if m: existing = m.group(1).strip()
-    except: pass
-    go = existing if len(existing) >= 20 else "sk-test-" + "a"*30
-    # Check existing pass to know if empty should succeed via reuse
-    existing_pass = ""
-    try:
-        existing_pass = open(os.path.expanduser("~/.codex/picker-patch/.keychain-pass")).read().strip()
-    except: pass
+    go = "sk-test-" + "a" * 30
     for pwd in ["1", "ab", "0000", "a", "123", "   "]:
-        env2 = base_env()
-        env2["ONECLICK_GO_KEY"] = go
-        env2["ONECLICK_DS_KEY"] = ""
-        env2["ONECLICK_PASS"] = pwd
-        rc, out = run_installer(env2, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
-        if pwd.strip() == "" and not existing_pass:
-            # only if no existing pass should empty fail
-            assert rc != 0, f"empty pwd with no existing should fail but got {rc} {out[:200]}"
-        elif pwd.strip() == "" and existing_pass:
-            # with existing pass, empty should succeed (reuse)
-            assert "缺少签名" not in out, f"empty pwd with existing should reuse, not fail: {out[:300]}"
-        else:
+        with isolated_home() as home:
+            rc, out = run_installer(
+                home,
+                ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+                {"ONECLICK_GO_KEY": go, "ONECLICK_DS_KEY": "", "ONECLICK_PASS": pwd},
+            )
+            assert rc == 0, f"pwd {pwd!r} run failed: {out[-500:]}"
             assert "过短" not in out, f"pwd {pwd!r} wrongly rejected length: {out[:300]}"
             assert "不能为 0000" not in out, f"pwd {pwd!r} wrongly rejected 0000: {out[:300]}"
 
 def t_installer_update_reuses_old():
     # update mode with no keys should succeed if old keys exist (reuse)
-    # We test that update doesn't require ONECLICK_PASS if old exists and we provide it?
-    # Just check that update with empty ONECLICK_* but existing files doesn't crash with "未检测到"
-    # If no existing install, it should gracefully switch to install message
-    env = base_env()
-    env["ONECLICK_GO_KEY"] = ""
-    env["ONECLICK_DS_KEY"] = ""
-    env["ONECLICK_PASS"] = ""
-    rc, out = run_installer(env, ["--noninteractive", "--update", "--skip-patch", "--skip-proxy-start"])
-    # Should either succeed via reuse, or fail with clear message, not crash trap
-    assert isinstance(out, str) and len(out) > 0
+    with isolated_home(seed_existing=True) as home:
+        rc, out = run_installer(
+            home,
+            ["--noninteractive", "--update", "--skip-patch", "--skip-proxy-start"],
+            {"ONECLICK_GO_KEY": "", "ONECLICK_DS_KEY": "", "ONECLICK_PASS": ""},
+        )
+        assert rc == 0, f"update reuse failed: {out[-600:]}"
+        assert (home / ".codex-deepseek/config.toml").is_file()
+        assert (home / ".codex-deepseek/models.json").is_file()
 
 def t_installer_whitespace_keys():
     # Isolated HOME: whitespace go should be treated as empty and fail if no existing
-    import tempfile
-    with tempfile.TemporaryDirectory() as td:
-        env = base_env()
-        env["HOME"] = td
-        env["ONECLICK_GO_KEY"] = "   "
-        env["ONECLICK_DS_KEY"] = "   "
-        env["ONECLICK_PASS"] = "   pass with spaces   "
-        rc, out = run_installer(env, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
+    with isolated_home() as home:
+        rc, out = run_installer(
+            home,
+            ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+            {
+                "ONECLICK_GO_KEY": "   ",
+                "ONECLICK_DS_KEY": "   ",
+                "ONECLICK_PASS": "   pass with spaces   ",
+            },
+        )
         assert rc != 0
     # With existing install, whitespace go reuses existing and should not crash
-    env = base_env()
-    env["ONECLICK_GO_KEY"] = "   "
-    env["ONECLICK_DS_KEY"] = "   "
-    env["ONECLICK_PASS"] = "   pass with spaces   "
-    rc2, out2 = run_installer(env, ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"])
-    assert isinstance(out2, str)
+    with isolated_home(seed_existing=True) as home:
+        rc2, out2 = run_installer(
+            home,
+            ["--noninteractive", "--install", "--skip-patch", "--skip-proxy-start"],
+            {
+                "ONECLICK_GO_KEY": "   ",
+                "ONECLICK_DS_KEY": "   ",
+                "ONECLICK_PASS": "   pass with spaces   ",
+            },
+        )
+        assert rc2 == 0, f"whitespace reuse failed: {out2[-600:]}"
+
+def t_run_installer_guard_rejects_real_home():
+    # 回归 2026-12-15：旧测试漏写 HOME，误跑真机安装器并反复重写 config.toml。
+    try:
+        run_installer(
+            pathlib.Path(os.path.expanduser("~")),
+            ["--noninteractive", "--update", "--skip-patch", "--skip-proxy-start"],
+        )
+    except AssertionError as e:
+        assert "isolated" in str(e).lower() or "refusing" in str(e).lower()
+    else:
+        raise AssertionError("run_installer guard accepted the real HOME")
 
 # ---------- CodexInstaller.swift detectStatus robustness (sim via file fuzz) ----------
 
