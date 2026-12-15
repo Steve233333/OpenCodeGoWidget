@@ -1,6 +1,6 @@
 ---
 name: codex-patched-maintenance
-description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.app）。涵盖：版本升级流程（官方更新后重建副本、新版 asar 中定位已变更的 patch pattern）、签名与 entitlements 维护（自签证书 Codex Patched Signing、ent2.plist）、CODEX_HOME 数据隔离、launchd 自动更新、常见故障（CUAService bootstrap failed、Appshot -10000 AppleEvent 认证、TCC 授权丢失、Zen 网关 tools[N].function missing field name 400）排查。Use when 用户提到 ChatGPT-Patched、副本、双开、picker-patch、补丁重建、26.810 升级、appshot 无法附加、智能快照失败、CUAService、bootstrap failed、tools missing field name、Zen 报错 400、codex 副本维护。
+description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.app）及 OpenCode 小组件生成的补丁。涵盖：官方升级重建、app.asar / webview.asar 等长补丁与完整性哈希、自签证书和 entitlements、CODEX_HOME 隔离、launchd 自动更新，以及 26.1201 的 Statsig 离线功能回退（新版侧边栏、浏览器/CUA、标签页引用、音乐律动）和断网/仅 VPN 可用类故障。Use when 用户提到 ChatGPT-Patched、副本、双开、picker-patch、重建、离线界面或浏览器消失、cua_repl、代码签名、appshot、CUAService、Zen/Go 400 或 Codex 副本维护。
 ---
 
 # ChatGPT-Patched 副本维护手册
@@ -8,86 +8,100 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 ## 架构总览
 
 ```
- /Applications/ChatGPT.app                    官方版（纯 GPT 会员，登录官方账号；当前 26.825.51511，旧 26.820.80927 备份于 /Library/Project/ChatGPT-26.820.zip）
-~/Applications/ChatGPT-Patched.app          副本（DeepSeek，26.825.51511 单行补丁，旧 26.820.80927 可回滚）
-~/.codex-deepseek/                          副本的 CODEX_HOME（会话/登录/记忆全隔离；models.json 33 个，DeepSeek+Muse 置顶 7 个同系列抱团）
-~/Library/Application Support/Codex-Patched 副本的 Electron userData（界面缓存/登录态）
-~/.codex/picker-patch/                      patch 工程（脚本/证书/备份，git 仓库）
-~/Library/LaunchAgents/com.steve233.codex-picker-patch.plist  launchd 每小时自动检查更新
+~/Applications/ChatGPT.app                   官方版（当前 26.1201.41126；SOURCE 也兼容 /Applications/ChatGPT.app）
+~/Applications/ChatGPT-Patched.app           DeepSeek 副本（同版本，补丁代际当前 20261215.5）
+~/.codex-deepseek/                           副本 CODEX_HOME（会话/登录/记忆全隔离；模型数以 models.json 为准，别写死）
+~/Library/Application Support/Codex-Patched/  副本 Electron userData（缓存/登录态/Statsig 缓存）
+~/.codex/picker-patch/                       线上补丁脚本、证书、备份和 patch-state.json
+~/Library/Project/OpenCodeGoWidget/          OpenCode 小组件仓库；patch.sh 与 skill 的工程真源
+~/Library/LaunchAgents/com.steve233.codex-picker-patch.plist  launchd 自动检查更新
 ```
 
-副本通过 7 层定制实现双开与 DeepSeek 接入：
-1. **asar 单字节 patch**：模型可见性过滤改为不按 availableModels 过滤（DeepSeek 自定义模型不被隐藏）
-2. **picker 单行补丁（26.825 新增）**：`app-initial-B6Gk5KCN.js` 的 `cmi`/`lz` 两处 `allowWrap?whitespace-normal:truncate` 改 `truncate` 单行 `…` + `itemBase` 改回 `26.820` 的 `rounded-lg`（见 §24）
-3. **Sparkle 更新禁用**：feed URL 改写为 invalid.invalid + SUEnableAutomaticChecks=false
-4. **CODEX_HOME 隔离**：Info.plist 的 LSEnvironment 注入 `CODEX_HOME=~/.codex-deepseek`
-5. **Electron userData 隔离**：主可执行文件包装为 C 写的 Mach-O launcher（`launcher.c`），注入 `--user-data-dir=~/Library/Application Support/Codex-Patched`
-6. **唯一 bundle id**：`com.steve233.codex-patched`（与官方 `com.openai.codex` 并存）
-7. **稳定重签**：自签证书 `Codex Patched Signing` + `certs/ent2.plist` entitlements（TCC 授权跨重建保持）
+**2026-12-16 当前基线**：官方与副本 `26.1201.41126`，小组件 `1.1.11.127`，
+`PATCH_REVISION=20261215.5`。历史章节保留当时版本号；先读本节和 §50–53，不要把旧路径或旧闸值当现状。
+
+副本由以下层次组成：
+
+1. **模型可见性**：有旧 `useHiddenModels/amazonBedrock` 过滤器时等长翻转 `!== → ===`；26.1201+ 官方改用 provider-scoped `model/list`（`providerScopedModelList` 标记）时允许原生路径，不强行构造旧 pattern。
+2. **app.asar**：禁用 Sparkle 更新源与开关（不要再改 `CodexCLI` 二进制）；把 26.1103+ CUA peer 鉴权所需的 OpenAI 签名 node wrapper 写进源头；离线中文默认值、浏览器收尾标记、fork 权限回退等也在这里。
+3. **webview.asar（26.1201+ UI 本体）**：离线保留新版侧边栏、浏览器/CUA、标签页引用与音乐律动；Statsig 更新不能覆盖离线回退；随后重算 per-file/header/framework 完整性并签名。
+4. **CODEX_HOME 隔离**：Info.plist 的 LSEnvironment 注入 `CODEX_HOME=~/.codex-deepseek`。
+5. **Electron userData 隔离**：`Contents/MacOS/ChatGPT` 是 C 编译的 launcher，注入 `--user-data-dir=~/Library/Application Support/Codex-Patched`，真正主程序是 `ChatGPT.bin`。
+6. **独立身份**：bundle id `com.steve233.codex-patched`，与官方 `com.openai.codex` 并存；重建后先验 bundle id + `ChatGPT.bin` + launcher，再谈 asar 特征。
+7. **稳定自签**：`Codex Patched Signing` 证书 + `certs/ent2.plist`，保留 application-groups、automation、JIT、network 等必要权限。
 
 ## 关键路径清单
 
 | 项 | 路径 |
 |---|---|
-| 本体 | `/Applications/ChatGPT.app` |
-| 副本 | `~/Applications/ChatGPT-Patched.app` |
-| patch 脚本 | `~/.codex/picker-patch/patch.sh` |
-| 工程 git | `~/.codex/picker-patch/`（main 分支） |
+| 官方本体 | `~/Applications/ChatGPT.app`（旧机可能在 `/Applications/ChatGPT.app`，`patch.sh:resolve_source` 会兜底） |
+| 副本 | `~/Applications/ChatGPT-Patched.app`（主程序 `Contents/MacOS/ChatGPT.bin`，壳是 `ChatGPT`） |
+| patch 脚本 | 工程：`~/Library/Project/OpenCodeGoWidget/Resources/codex/patch/patch.sh`；线上：`~/.codex/picker-patch/patch.sh` |
+| 补丁标记 | `~/.codex/picker-patch/patch-state.json`（`sourceVersion` + `patchRevision` + `builtAt`） |
+| 小组件 | `/Applications/OpenCode 小组件.app`（当前 1.1.11.127 / build 111127） |
+| 维护 skill | 仓库：`Resources/codex/skills/codex-patched-maintenance/SKILL.md`；运行时：`~/.codex-deepseek/skills/codex-patched-maintenance/SKILL.md` |
 | 证书 | `~/.codex/picker-patch/certs/codex-sign2.{crt,key,p12}` |
 | entitlements | `~/.codex/picker-patch/certs/ent2.plist` |
 | 签名身份 | `Codex Patched Signing`，keychain `~/Library/Keychains/codex-signing.keychain-db`（密码 0000，p12 密码 codex123，openssl 导出需 `-legacy`） |
 | 副本 CODEX_HOME | `~/.codex-deepseek/`（含 sessions、state_5.sqlite、auth.json、config.toml、models.json） |
 | 副本 userData | `~/Library/Application Support/Codex-Patched/` |
-| 备份 | `~/.codex/picker-patch/backup/`（app.asar、Info.plist、官方 config.toml） |
+| 备份 | `~/.codex/picker-patch/backup/`、`~/Applications/ChatGPT-Patched.broken.*` / `.bak.*`、`patch.sh.bak.*` |
 | launchd plist | `~/Library/LaunchAgents/com.steve233.codex-picker-patch.plist` |
-| 运行日志 | `~/.codex/picker-patch/patch.log`；app 日志 `~/Library/Logs/com.openai.codex/2026/MM/DD/codex-desktop-*.log` |
+| 运行日志 | `~/.codex/picker-patch/patch.log`；app 日志 `~/Library/Logs/com.openai.codex/YYYY/MM/DD/codex-desktop-*.log` |
 
 ## 常用命令
 
 ```bash
 ~/.codex/picker-patch/patch.sh --install       # 若未 patch 则重建并启动副本
 ~/.codex/picker-patch/patch.sh --auto-update   # launchd 每小时调用：版本变了且副本未运行 → 重建
-~/.codex/picker-patch/patch.sh --status        # 查看本体/副本版本、marker、agent 状态
+~/.codex/picker-patch/patch.sh --status        # 查看本体/副本版本、marker、签名/代理状态
 ~/.codex/picker-patch/patch.sh --uninstall     # 杀副本、删 bundle、卸 launchd（不动 CODEX_HOME）
+
+cd ~/Library/Project/OpenCodeGoWidget
+./build.sh --test                              # 全量门槛：patch 守卫、模型、用量、relay、构建等
+./build.sh                                     # 构建 1.1.11.x 小组件、安装到 /Applications、生成 DMG/ZIP
 ```
 
-版本标记：`~/.codex/picker-patch/patch-state.json`（`sourceVersion` 为构建时本体版本）。
+版本标记：`~/.codex/picker-patch/patch-state.json`，必须同时核对 `sourceVersion` 与 `patchRevision`。
+`is_patched()` 只看核心模型可见性，不等于所有版本专属补丁都在；看到“文件存在/已同步”还要看完整性、签名与最新日志。
 
 ## 版本升级流程（核心）
 
-官方版每次更新后（`/Applications/ChatGPT.app` 版本号变化），launchd 会在副本未运行时自动重建。若自动重建失败，或需要手动升级：
+官方版每次更新后（`$HOME/Applications/ChatGPT.app` 或 `/Applications/ChatGPT.app` 版本号变化），launchd 会在副本未运行时自动重建。若自动重建失败，或需要手动升级：
 
 1. **确认副本已退出**（`pgrep -f ChatGPT-Patched`），否则脚本拒绝重建
-2. **核对新版 asar 中 patch pattern 是否仍唯一存在**：
+2. **先确认官方版本、asar 位置和补丁 source**：
    ```bash
-   # 26.1103+ 用集中正则（同时吃旧形态「i!==`amazonBedrock`」和新形态「"amazonBedrock"!==a」）
-   grep -aboE 'useHiddenModels&&[^=!]*(["`]amazonBedrock["`][[:space:]]*!==|!==[[:space:]]*["`]amazonBedrock["`])' .../app.asar | wc -l   # 必须 = 1
-   grep -aboF 'https://persistent.oaistatic.com/codex-app-prod/appcast.xml' .../app.asar | wc -l        # 必须 = 1（feed URL）
+   SRC="$HOME/Applications/ChatGPT.app"; [ -d "$SRC" ] || SRC="/Applications/ChatGPT.app"
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$SRC/Contents/Info.plist"
+   ls -lh "$SRC/Contents/Resources/app.asar" "$SRC/Contents/Resources/webview.asar"
+   cat ~/.codex/picker-patch/patch-state.json
    ```
-3. **若 pattern 变更**（上游重构代码），按此方法定位新 pattern：
-   - 旧语义：模型可见性过滤——`authMethod!=='amazonBedrock' ? availableModels.has(...) : !hidden` 这类条件
-   - 用 `grep -aboE 'amazonBedrock'` 找到全部出现点，逐个 `dd if=asar bs=1 skip=<off-120> count=300 | strings` 看上下文
-   - 找到"过滤函数"里条件式的 `!==`，把 `PATTERN`/`PATCH_FROM`/`PATCH_TO`/`is_patched` 校验串同步更新（patch.sh 顶部有注释说明 26.810 的迁移例子；26.825 变量改名 `a.useHiddenModels&&i!==` 见 §24）
-4. **同步检查 picker 单行补丁**（26.825 新增，见 §24）：
+3. **核对模型可见性 pattern**：
    ```bash
-   grep -aboF 'g=u?`whitespace-normal`:`truncate`' .../app.asar | wc -l     # 若 =1 需改回单行（否则 33 个长名必叠）
-   grep -aboF 'itemBase:`outline-hidden flex min-h-[var(--menu-item-height' .../app.asar | wc -l  # 同
+   ASAR="$SRC/Contents/Resources/app.asar"
+   grep -aboE 'useHiddenModels&&[^=!]*(["`]amazonBedrock["`][[:space:]]*!==|!==[[:space:]]*["`]amazonBedrock["`])' "$ASAR" | wc -l
+   grep -aoF 'providerScopedModelList:"0.169.0-alpha.1"' "$ASAR" | wc -l
    ```
-   需 `asar extract → 改 app-initial-B6Gk5KCN.js → asar pack → codesign`（patch.sh 未内置，见 §24）
-5. **运行 `patch.sh --install`**，观察日志中 `pattern ... patched`、`re-signed`、`marker written` 三行
+   旧正则命中必须唯一；26.1201+ 若旧过滤器消失而原生 `providerScopedModelList` 存在，允许跳过模型可见性补丁。不要把旧 26.825 `app-initial-B6Gk5KCN.js` 写法套到 26.1201。
+4. **新 UI 补丁在 `webview.asar`**：26.1201 的渲染器界面、i18n、侧边栏/浏览器/Browser tab 提及、音乐律动门都在这里；`patch.sh` 对源码 pattern 必须 0→跳过、1→等长替换、≥2→拒绝。改完同步 `patch.sh`，跑 `./build.sh --test`。
+5. **运行 `patch.sh --install` / 小组件点“配置”**，观察 `patch.log` 的 `marker written`、`pattern ... patched`、`asar integrity refreshed`、`codesign verify passed`；不要用带病 staging。
 6. **验证**：
    ```bash
-   defaults read /Applications/ChatGPT.app/Contents/Info.plist CFBundleShortVersionString   # 与副本应一致（当前 26.825.51511）
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' ~/Applications/ChatGPT-Patched.app/Contents/Info.plist   # com.steve233.codex-patched
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ~/Applications/ChatGPT-Patched.app/Contents/Info.plist
+   cat ~/.codex/picker-patch/patch-state.json
    codesign --verify --deep --strict ~/Applications/ChatGPT-Patched.app
-   codesign -d --entitlements :- ~/Applications/ChatGPT-Patched.app/Contents/MacOS/ChatGPT.bin  # 应含 application-groups 等
-   log show --last 3m --predicate 'eventMessage CONTAINS "bootstrap failed"'   # 应为空
-   open ~/Applications/ChatGPT-Patched.app && sleep 2 && python3 -c "import json;print(len(json.load(open('/Users/steve233/.codex-deepseek/models.json'))['models']))"  # 33 个且下拉不叠
+   codesign --verify --strict ~/Applications/ChatGPT-Patched.app/Contents/Resources/codex-cli/CodexCLI.app
    ```
-7. **git commit** 记录 pattern 变更（在 `~/.codex/picker-patch/`）
+   打开副本后核对最新 `codex-desktop-*.log`：需要浏览器时应有
+   `browser_use_availability_resolved available=true`、`mcp_server_startup_status_updated server=cua_repl status=ready`；
+   用 CUA 不挂 VPN 验证 `cua.getState()` 能看到 `ChatGPT in-app browser`，再加号里能选到标签页引用。
+7. **同步与提交**：工程改完自动提交推送；线上 `~/.codex/picker-patch/` 的修复一旦确认，必须回写仓库（`Resources/codex/patch/patch.sh`），避免下次重建被旧脚本覆盖。
 
-**注意**：数据不会丢。重建只删 `~/Applications/ChatGPT-Patched.app`（纯程序文件），CODEX_HOME 与 userData 都不碰。models.json 33 个（DeepSeek+Muse 置顶）需另行备份 `~/Desktop/models.json.bak.*`，重建后若被重置用备份贴回。
+**注意**：重建只删 `~/Applications/ChatGPT-Patched.app`，不动 `~/.codex-deepseek/`、聊天记录和密钥。正式路径可能是 `~/Applications` 而非 `/Applications`。
 
-**备用官方包**：`/Library/Project/ChatGPT-26.820.zip`（588709155 bytes，26.820.80927）可回滚双端：`cp -R /tmp/old-26.820/ChatGPT.app /Applications/` + `patch.sh --install` 即回单行不叠。
+**历史备用包**：`/Library/Project/ChatGPT-26.820.zip` 是 26.825 时代回滚件，仅作历史参考；不要用它覆盖当前 26.1201 副本。
 
 ## 签名与 entitlements
 
@@ -102,6 +116,9 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 - 签名前需解锁 keychain：`security unlock-keychain -p 0000 ~/Library/Keychains/codex-signing.keychain-db`
 
 ## 常见故障排查
+
+> §1–49 是历年真实故障记录；标题里的版本号/路径是**当时现场**，用于对照同类症状，
+> 不代表现在的安装位置或补丁代际。当前基线见顶部和 §50–53；执行命令前先用顶部路径探测。
 
 ### 1. CUAService bootstrap failed（智能快照/Computer Use 启动失败）
 症状：日志 `RemoteHostedPIPContent CUAService bootstrap failed: Code=-10000`；trustd 报 `Entitlement ... is ignored because of invalid application signature or incorrect provisioning profile`。
@@ -197,11 +214,11 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 ## 环境事实备忘
 
 - macOS：darwin（Apple Silicon）；证书 p12 需 `-legacy`（openssl 3.x）
-- 副本 models.json：`~/.codex-deepseek/models.json`（33 个：官方 deepseek 1 个 + Go/Zen 32 个；supports_search_tool：`✓ 9 个`（`deepseek-v4-pro, deepseek-v4-pro-go, deepseek-v4-flash-go, deepseek-v4-flash-vision-exp, deepseek-v4-flash-vision-exp-go, gpt-5.6-luna-go, muse-spark-1.2-contributor-free-zen/go, grok-4.6-go`），`✗ 24 个`（`glm×4, kimi×3, qwen×5, hy×2, mimo×3, minimax×2, longcat, ling, nemotron×2, big-pickle`），见 §7/13/14/18/27/28）
-- models.json **排序规则**（2026-08-18 三次整理，2026-08-22 Vision Exp 置顶/插入，Codex 选择器按此顺序显示）：官方 Vision Exp/pro → Go 的 deepseek（flash-go、vision-exp-go、pro-go）→ Go 的 mimo（v2.5-go、mimo-v2.5-pro-go）→ Go 的 glm（5.3/5.2/5.1/5-go 版本倒序）→ Ox Alpha (Go) 限时
-- **排序由 `priority` 字段决定**（教训：只改 models.json 数组顺序无效，Codex 客户端按 priority 升序稳定排序，同值按数组顺序）：14 个模型已设为 1–14 与目标顺序一致；重排时数组顺序和 priority 必须同步改，备份 models.json.bak.20260821173828.before-hy3
-- 视觉代理：launchd 常驻 `com.agent-relay`（端口 19100），DeepSeek 上游转发（另有 codex-vpn-502-fix skill）
-- sudo 密码：0000（本机）
+- **当前状态（2026-12-16）**：官方/副本 `26.1201.41126`，小组件 `1.1.11.127`，补丁代际 `20261215.5`；实际配置后看 `patch-state.json`，不要沿用历史版本。
+- `models.json`：副本 `~/.codex-deepseek/models.json`，模板 `Resources/codex/templates/models.json`；**个数会随接入变化，查 `jq '.models|length'`，不要写死**（2026-12-16 本机副本 31 条，模板 50 条是不同用途）。搜索能力看 `supports_search_tool` 与 `web_search_tool_type`，新增模型不要默认打开托管 `web_search`。
+- **排序由 `priority` 字段决定，数组顺序只做同值稳定排序**；重排时 `models.json` 条目和 `priority` 一起改，先备份。当前默认模型从 `config.toml` 读，2026-12-16 为 `deepseek-v4.1-flash-go` + `max`。
+- 视觉代理：launchd 常驻 `com.agent-relay`（端口 19100），另有 `codex-vpn-502-fix` 处理代理与本地网络的 502。
+- 网络规则：除非用户明确指名，不要自行开 VPN 做下载、构建或验证；离线验证本身就是这些补丁的关键路径。需要 VPN 时先说明。
 
 ### 13. Go 新增 GPT-5.6 Luna / Muse Spark 1.2 Contributor（2026-08-20）
 - 背景：用户要求接入便宜且原生 `openai-responses` 的 Go 模型。Luna（OpenAI，1.05M 上下文，$0.20/$1.20，`grok-4.5` 同级原生 responses）与 Muse Contributor（Meta，1M 上下文，$0.10/$0.20，数据用于改进模型）均走 `https://opencode.ai/zen/go/v1/responses`，pi.dev 确认 `sessionAffinityFormat=openai-nosession`，理论完美兼容 Codex
@@ -292,7 +309,7 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 验证：单测（请求映射×7 场景、坏参数修复、非流式、图片、多 call 合并）+ 端到端经 proxy：mimo/glm-5.2/ox 流式文本与工具调用均 200（shell args `{"cmd":"pwd","limit":1000}`），TTL 快速路径生效，deepseek-v4-flash-go 对照组零改动
 教训：①上游 chat↔responses 桥是 Go 网关最脆弱一环（§6/8/9/12/20/21 六次事故同一层），本地降级桥一次投资永久免疫此类故障，但代价是失去逐字流式（整段缓冲）且 reasoning_content 不回传；②新增 fallback 模型只需往 `RESPONSES_FALLBACK_MODELS` 加 ID（剥后缀后的上游名）；③网关恢复后桥自动回归直通路径（探测成功即清 TTL），无需人工干预。
 
-### 24. 26.825 picker 重叠：33 个长名换行叠加（2026-08-31 修复，当前双端 26.825.51511）
+### 24. 26.825 picker 重叠：33 个长名换行叠加（2026-08-31 修复，当时双端 26.825.51511）
 
 症状：Codex 副本模型下拉 `33` 个 `Muse Spark 1.2 Contributor (Go)` 等长名在 `26.825.51511` 换行重叠（Kimi-2.6 处压行），`26.820.80927` 单行 `…` 不叠。
 
@@ -476,7 +493,7 @@ o.useHiddenModels&&"amazonBedrock"!==a?o.availableModels.has(e.model):!e.hidden
 **定位方法**（本次实测最快路径）：
 
 ```bash
-ASAR=/Applications/ChatGPT.app/Contents/Resources/app.asar
+ASAR="$HOME/Applications/ChatGPT.app/Contents/Resources/app.asar"; [ -f "$ASAR" ] || ASAR=/Applications/ChatGPT.app/Contents/Resources/app.asar
 grep -aboF 'useHiddenModels' "$ASAR" | wc -l          # 33 处（会误伤，别直接用）
 for off in $(grep -aboF 'useHiddenModels' "$ASAR" | cut -d: -f1); do
   dd if="$ASAR" bs=1 skip=$((off-160)) count=420 2>/dev/null | tr -d '\000'; echo
@@ -1096,3 +1113,123 @@ flush。实测三种形状直发上游：无插入 200；中间插入消息 400�
 
 验收：嵌套 CLI 验签通过、启动后无新的 CODESIGNING 崩溃报告、桌面日志不再出现
 `startup policy read failed`、codex 子进程存活。
+
+### 50. 26.1201 不挂 VPN 时内嵌浏览器/CUA 消失，挂 VPN 才恢复（2026-12-15，1.1.11.126）
+
+症状：不连 VPN 启动 `ChatGPT-Patched` 时，模型说“没有内嵌浏览器”，会话里
+只有 `mcp__node_repl`、没有 `mcp__cua_repl`；右侧即使能打开内置浏览器，
+加号菜单里也找不到“浏览器”和“电脑”插件。挂 VPN 重开后恢复。
+
+根因：26.1201 把界面迁到 `Contents/Resources/webview.asar`，并把以下远程
+Statsig 门接进了浏览器/CUA 功能上报：
+
+- `410262010`：`browser_use`（in-app browser）
+- `410065390`：`browser_use_external`
+- `1506311413`：`computer_use`
+- `1892382740`：`browserUseTinysky`
+
+API-key 副本离线且没有 Statsig 评估缓存时，这些门取不到值；同时前端又有
+Statsig loading / `statsig-disabled` 阻塞，导致 `electron-desktop-features-changed`
+根本发不到主进程，主进程不启动 `cua_repl`。这不是 DeepSeek 不会用工具，
+也不是 CUAService bootstrap 或 TCC 问题。
+
+修法（1.1.11.126，补丁代际 `20261215.4`）：
+
+- 在 `patch.sh` 的 `WEBVIEW_OFFLINE_FALLBACK_PATCHES` 中把上述四个门都指向
+  已有离线回退的侧边栏主门 `3085093835`：
+  `T=(0,d.Zj)("410262010") → T=d.Zj("3085093835")`、`E=(0,u.Zj)("410065390") → E=u.Zj("3085093835")`、
+  `b=(0,h.Zj)("1506311413") → b=h.Zj("3085093835")`、
+  `ee=(0,eE.Zj)("1892382740") → ee=(0,eE.Zj)("3085093835")`；
+- 同步移除三处 loading 阻塞（`d||ef.isLoading → 0||ef.isLoading`、
+  `r||n?"loading" → n?"loading"`、`ej.isLoading||"loading"===H||... → 保留 !1 分支的等价写法`），
+  让离线也能完成首轮功能上报；
+- 在线 Statsig 明确评估为 `false` 时仍按线上值关闭，只在“没有识别到评估”时启用。
+
+验收：先看 `patch-state.json` 的 `patchRevision` 已是 `20261215.4` 或更高；再看
+最新 `~/Library/Logs/com.openai.codex/YYYY/MM/DD/codex-desktop-*.log` 应出现：
+
+```text
+bundled_plugins_reconcile_started
+browser_use_availability_resolved available=true
+browser_use_runtime_paths_selected
+mcp_server_startup_status_updated server=cua_repl status=ready
+```
+
+不挂 VPN、`curl chatgpt.com` 超时的情况下，用 CUA 的 `cua.getState()` 仍应看到
+`ChatGPT in-app browser`，并可新建标签；加号菜单应显示“浏览器”和“电脑”。
+若日志没有 `cua_repl status=ready`，先查是否仍是旧 `patchRevision`，不要用继续挂 VPN
+掩盖问题。
+
+### 51. 26.1201 离线启动回退旧界面、音乐律动消失（2026-12-15，1.1.11.122–125）
+
+症状：断网启动副本时显示旧版宽侧边栏（`legacy`），或刚打开是新版、切出去
+一会儿再回来又变回旧版；聊天窗口左侧导航点不随系统音乐跳动。启动还可能
+卡约 35 秒才出现首屏。
+
+根因：
+
+1. 新版侧边栏主门是 `3085093835`，离线没有评估时为 `false`；`d1ji` 因此返回 `legacy`。
+2. `OMIV` 的 `onMount` 和后台 `values_updated` 回调都直接读取并写入
+   `getFeatureGate(n).value`，会覆盖 helper `_` 的离线回退，造成“先新后旧”。
+3. 音乐律动还依赖 `toys:{statsig:["1485025891"]}`；离线没有评估时 toys 能力被禁用。
+4. `CodexStatsigProvider` 离线等待 `StatsigClient.initializeAsync()` 网络超时，
+   本机实测阻塞约 35 秒。
+
+修法：
+
+- `_` 的离线回退改为：识别到明确评估时返回原值；未识别时为
+  `3085093835 == t`（只有主门默认开启）。让 `onMount`、`values_updated`
+  也都走 `_`，不要把原始 `false` 回写；
+- toys 门 `1485025891` 改接 `3085093835`，复用同一离线回退；
+- API-key 启动路径先渲染首屏，Statsig 后台初始化；同时移除站点接口/Statsig
+  loading 对功能上报的阻塞。
+
+验证：不挂 VPN 连续启动、切到别的 App 再切回，侧边栏仍保持新版 rail；
+开启 `toys-audio-visualizer-enabled` 后播放音乐仍有律动；`patch-state.json`
+的补丁代际应达到包含这些修复的版本（最新 `20261215.5`）。
+
+### 52. 26.1201 加号/@ 里“浏览器标签页引用（Tabs）”仍只在 VPN 下出现（2026-12-15，1.1.11.127）
+
+症状：1.1.11.126 后浏览器/CUA 本身已离线可用，加号里的“浏览器”“电脑”/
+插件也在；打开右侧内置浏览器和某个网页后，点加号或 `@` 搜索，本应出现
+可引用的已打开标签页（界面标题 `Tabs` / `composer.atMentionList.browserTabs`），
+但离线只看到文件和聊天，挂 VPN 才出现。
+
+根因：这是**第五个独立门**，不在 §50 的四个浏览器/CUA 门里。26.1201 中
+`twiV` 导出 `twiV._ = "2521882900"`，`Lmwk`（@ mention 的 browser-tabs 列表）
+和 `oEH2`（候选查询 query family）都通过 Statsig `JW` 检查它；离线没有
+`2521882900` 的评估，候选查询直接 `enabled:false`，标签页引用 section 不渲染。
+同一个组件里的 `1833686164` / `3335252006` 是另一条 `add-browser-tabs` 菜单路径，
+不要把它们当成内嵌标签页引用的实际卡点。
+
+修法（1.1.11.127，补丁代际 `20261215.5`）：
+
+- 在 `webview.asar` 将唯一的 `"2521882900"` 等长替换为 `"3085093835"`，
+  让候选查询与 section 都复用已经做过离线回退的主门；
+- `test-patch-guards.sh` 的 26.1201 fixture 加入 `twiV` 的 gate 导出与断言，
+  并确认旧 id 不再出现；
+- 在线主门明确为 `false` 时仍关闭，离线未识别时启用标签页引用。
+
+验收：重新配置后 `~/.codex/picker-patch/patch-state.json` 的
+`patchRevision == "20261215.5"`；不挂 VPN，打开一个有网页的内置浏览器标签，
+点加号（或 `@`）搜索时出现 `Tabs` 分组/已打开标签候选，点击能插入引用；
+用 CUA `cua.getState()` 确认当前会话有 `ChatGPT in-app browser` 的 tab。
+
+### 53. 26.1201 离线功能排查速查（2026-12-16）
+
+遇到“联网/VPN 正常、断网就少功能”时按这个顺序查，不要先重装或改 VPN：
+
+1. `cat ~/.codex/picker-patch/patch-state.json`：`sourceVersion` 是否对应当前
+   `~/Applications/ChatGPT.app`，`patchRevision` 是否是最新；旧代际必须重建。
+2. `~/.codex/picker-patch/patch.log`：确认没有 `ABORTED`、`integrit`、`re-signed`
+   失败；最新 app 日志搜 `browser_use_availability_resolved` 与
+   `mcp_server_startup_status_updated`。
+3. 确认 `webview.asar` 是当前 UI 真源（不是旧的 `app.asar`），`patch.sh` 的
+   `WEBVIEW_OFFLINE_FALLBACK_PATCHES` 是否包含目标门 ID。
+4. 看目标功能实际使用的 Statsig 常量：主侧边栏 `3085093835`、浏览器/CUA
+   `410262010/410065390/1506311413/1892382740`、标签页引用 `2521882900`、
+   音乐律动 `1485025891`。漏一个独立门，就会出现“功能大半好了、某入口仍要 VPN”。
+5. 用 CUA 验证真界面：`cua.getState()` 只证明 browser host 在，仍要打开加号/
+   `@` 看 Tabs 是否出现；再点进候选确认不是仅有菜单占位。
+6. 修复后把补丁代际递增、跑 `./build.sh --test`，发新版小组件并让用户
+   “退出副本 → 配置 → 重开”；不要凭旧进程热改 asar。
