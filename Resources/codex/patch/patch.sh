@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261215.3"
+PATCH_REVISION="20261215.4"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -549,6 +549,77 @@ if toys_gate_count:
     print('webview audio visualizer: toys capability reuses sidebar fallback gate')
 else:
     print('webview audio visualizer: toys capability gate absent - skipped')
+
+# 26.1201 离线浏览器/CUA：新版把内嵌浏览器、外部浏览器、电脑操作和
+# browserUseTinysky 都挂在 Statsig 门后面。API-key 副本离线且没有
+# Statsig 缓存时，g1 的功能上报会卡在 Statsig loading / statsig-disabled，
+# 主进程收不到 electron-desktop-features-changed，cua_repl 根本不会启动，
+# 模型只能回答“没有内嵌浏览器”，加号里的浏览器引用入口也会缺失。
+#
+# 这里把这四个 rollout 门接到已有离线回退的侧边栏主门 3085093835，
+# 并去掉 Statsig loading 及站点接口加载对整包功能上报的阻塞。在线时
+# 主门明确返回 false 仍会关闭；离线未识别时保持可用。
+WEBVIEW_OFFLINE_FALLBACK_PATCHES = [
+    (
+        b'T=(0,d.Zj)("410262010")',
+        b'T=d.Zj("3085093835")',
+        'in-app browser gate',
+    ),
+    (
+        b'E=(0,u.Zj)("410065390")',
+        b'E=u.Zj("3085093835")',
+        'external browser gate',
+    ),
+    (
+        b'b=(0,h.Zj)("1506311413")',
+        b'b=h.Zj("3085093835")',
+        'computer use gate',
+    ),
+    (
+        b'ee=(0,eE.Zj)("1892382740")',
+        b'ee=(0,eE.Zj)("3085093835")',
+        'browserUseTinysky gate',
+    ),
+    (
+        b'd||ef.isLoading',
+        b'0||ef.isLoading',
+        'Statsig loading guard in feature dispatch',
+    ),
+    (
+        b'r||n?"loading"',
+        b'n?"loading"',
+        'skysight Statsig loading guard',
+    ),
+    (
+        b'ej.isLoading||"loading"===H||"loading"===F.status',
+        b'ej.isLoading||!1||"loading"===F.status',
+        'sites loading guard in feature dispatch',
+    ),
+]
+fallback_counts = [buf.count(old) for old, _, _ in WEBVIEW_OFFLINE_FALLBACK_PATCHES]
+assert all(c <= 1 for c in fallback_counts), (
+    'webview browser/CUA offline fallback: duplicate source patterns %s'
+    % [
+        (label, c)
+        for (_, _, label), c in zip(WEBVIEW_OFFLINE_FALLBACK_PATCHES, fallback_counts)
+        if c > 1
+    ])
+if any(fallback_counts):
+    assert all(c == 1 for c in fallback_counts), (
+        'webview browser/CUA offline fallback: partial source match %s'
+        % [
+            (label, c)
+            for (_, _, label), c in zip(WEBVIEW_OFFLINE_FALLBACK_PATCHES, fallback_counts)
+        ])
+    for old, new, label in WEBVIEW_OFFLINE_FALLBACK_PATCHES:
+        assert len(new) <= len(old), (
+            'webview browser/CUA offline fallback: %s replacement too long (%d > %d)'
+            % (label, len(new), len(old)))
+        idx = buf.find(old)
+        buf[idx:idx + len(old)] = new + b' ' * (len(old) - len(new))
+    print('webview browser/CUA offline fallback: browser gates and loading guards patched')
+else:
+    print('webview browser/CUA offline fallback: source patterns not present - skipped')
 
 # API-key startup: CodexStatsigProvider returned a loading screen while the
 # Statsig client initialized, and on a disconnected machine initializeAsync()

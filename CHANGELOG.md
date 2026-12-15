@@ -2,6 +2,25 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.126 — 修复不带 VPN 时内嵌浏览器与浏览器引用入口消失
+
+**现象**：不连 VPN 启动副本时，模型会说“没有可用的 Codex 内嵌浏览器工具”；
+即使右侧已经打开了内置浏览器，聊天输入框加号里的浏览器引用入口也会时有时无。
+挂上 VPN 重开副本后马上恢复。
+
+**根因**：26.1201 把 `browserUseTinysky`、`inAppBrowserUse`、`externalBrowserUse`
+和 `computerUse` 都挂在 Statsig 远程评估上。API-key 副本离线且没有 Statsig
+缓存时，前端的功能上报又被 Statsig loading / `statsig-disabled` 拦住，主进程
+始终收不到 `electron-desktop-features-changed`，`cua_repl` MCP 就不会启动；
+会话里只剩通用 `mcp__node_repl`，所以模型只能退而使用外部 Chrome。
+
+**修法**：在 `webview.asar` 把这四个浏览器/CUA rollout gate 接到已有离线回退的
+侧边栏主门 `3085093835`；同时移除 Statsig loading 和站点接口加载对整包功能
+上报的阻塞。离线未识别时浏览器/CUA 保持开启，主进程会正常启动 `cua_repl`；
+在线明确返回 `false` 时仍服从主门关闭。补丁代际升至 `20261215.4`。
+
+版本 **1.1.11.126**。
+
 ### v1.1.11.125 — 修复新版侧边栏刷新后回退旧界面
 
 **现象**：启动副本时是新界面，过一会儿或切回 App 又变回旧版宽侧边栏；

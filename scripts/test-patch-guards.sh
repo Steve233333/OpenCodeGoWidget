@@ -536,6 +536,13 @@ content = (
     b'e.details.reason?.endsWith(":Recognized")===!0}'
     b'var st={wc:function(e){}};"3085093835";'
     b'toys:{statsig:["1485025891"]'
+    b'T=(0,d.Zj)("410262010");'
+    b'E=(0,u.Zj)("410065390");'
+    b'b=(0,h.Zj)("1506311413");'
+    b'ee=(0,eE.Zj)("1892382740");'
+    b'd||ef.isLoading||em.isLoading;'
+    b'r||n?"loading":"statsig-disabled";'
+    b'ej.isLoading||"loading"===H||"loading"===F.status;'
     b'if(null!=r){let i=r.getFeatureGate(n);'
     b'e(i.value),t.set(c,n,E(i))}'
     b'i=()=>{for(let n of e.get(l)){let r=t.getFeatureGate(n);'
@@ -608,6 +615,24 @@ assert b'toys:{statsig:["1485025891"]' not in patched, (
     'audio visualizer toys gate not redirected')
 assert b'toys:{statsig:["3085093835"]' in patched, (
     'audio visualizer fallback gate missing')
+assert b'T=d.Zj("3085093835")' in patched, (
+    'in-app browser gate fallback missing')
+assert b'E=u.Zj("3085093835")' in patched, (
+    'external browser gate fallback missing')
+assert b'b=h.Zj("3085093835")' in patched, (
+    'computer use gate fallback missing')
+assert b'ee=(0,eE.Zj)("3085093835")' in patched, (
+    'browserUseTinysky gate fallback missing')
+for gate in (b'410262010', b'410065390', b'1506311413', b'1892382740'):
+    assert gate not in patched, ('old browser/CUA gate survived: %s' % gate.decode())
+assert b'd||ef.isLoading' not in patched and b'0||ef.isLoading' in patched, (
+    'Statsig loading still blocks desktop feature dispatch')
+assert b'r||n?"loading"' not in patched and b'n?"loading"' in patched, (
+    'skysight Statsig loading still blocks feature dispatch')
+assert b'ej.isLoading||"loading"===H' not in patched, (
+    'sites loading still blocks desktop feature dispatch')
+assert b'ej.isLoading||!1||"loading"===F.status' in patched, (
+    'sites loading guard fallback missing')
 assert b'q||!z){let e,t="CodexStatsigProvider.async"' not in patched, (
     'Statsig startup still blocks first render')
 assert b'!z&!q){let e,t="CodexStatsigProvider.async"' in patched, (
@@ -625,10 +650,10 @@ payload = patched[8 + new_header_size:8 + new_header_size + int(entry['size'])]
 assert entry['integrity']['hash'] == hashlib.sha256(payload).hexdigest(), (
     'webview per-file hash not refreshed')
 assert new_header_size == header_size, 'webview header size changed'
-print('ok   26.1201 webview.asar：i18n、browser-complete、侧边栏回退、onMount、values_updated、音乐律动、快速启动和完整性哈希均已刷新')
+print('ok   26.1201 webview.asar：i18n、browser-complete、侧边栏回退、浏览器/CUA 离线回退、音乐律动、快速启动和完整性哈希均已刷新')
 PY
 then
-  ok "26.1201 webview.asar 端到端：i18n、browser-complete、侧边栏回退、onMount、values_updated、音乐律动、快速启动和完整性刷新"
+  ok "26.1201 webview.asar 端到端：i18n、browser-complete、侧边栏/浏览器离线回退、音乐律动、快速启动和完整性刷新"
 else
   bad "26.1201 webview.asar 端到端回归"
 fi
@@ -651,7 +676,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261215.3"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261215.4"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
