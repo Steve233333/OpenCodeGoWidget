@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261215.2"
+PATCH_REVISION="20261215.3"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -505,7 +505,30 @@ if sidebar_gate_count:
     buf[oidx:oidx + len(ONMOUNT_OLD)] = (
         ONMOUNT_NEW
         + b' ' * (len(ONMOUNT_OLD) - len(ONMOUNT_NEW)))
-    print('webview sidebar gate fallback: missing gate now defaults on (including onMount)')
+
+    # Statsig fires values_updated after a background initialize/refresh. The
+    # handler has a second raw e.set(..., r.value) path; without routing it
+    # through _, the new sidebar appears briefly and then reverts to legacy.
+    VALUES_UPDATED_OLD = (
+        b'i=()=>{for(let n of e.get(l)){let r=t.getFeatureGate(n);'
+        b'e.set(u,n,r.value),e.set(c,n,E(r))}}'
+    )
+    VALUES_UPDATED_NEW = (
+        b'i=r=>{for(let n of e.get(l)){r=t.getFeatureGate(n);'
+        b'e.set(u,n,_(t,n,r)),e.set(c,n,E(r))}}'
+    )
+    values_count = buf.count(VALUES_UPDATED_OLD)
+    assert values_count == 1, (
+        'webview sidebar gate fallback: values_updated overwrite found %d, expected 1'
+        % values_count)
+    assert len(VALUES_UPDATED_NEW) <= len(VALUES_UPDATED_OLD), (
+        'webview sidebar gate fallback: values_updated replacement too long (%d > %d)'
+        % (len(VALUES_UPDATED_NEW), len(VALUES_UPDATED_OLD)))
+    vidx = buf.find(VALUES_UPDATED_OLD)
+    buf[vidx:vidx + len(VALUES_UPDATED_OLD)] = (
+        VALUES_UPDATED_NEW
+        + b' ' * (len(VALUES_UPDATED_OLD) - len(VALUES_UPDATED_NEW)))
+    print('webview sidebar gate fallback: missing gate now defaults on (onMount + values_updated)')
 else:
     print('webview sidebar gate fallback: source pattern not present - skipped')
 
