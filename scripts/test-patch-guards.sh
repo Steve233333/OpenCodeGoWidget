@@ -535,6 +535,9 @@ content = (
     b'function E(e){return"LocalOverride"===e.details.reason||'
     b'e.details.reason?.endsWith(":Recognized")===!0}'
     b'var st={wc:function(e){}};"3085093835";'
+    b'toys:{statsig:["1485025891"]'
+    b'if(null!=r){let i=r.getFeatureGate(n);'
+    b'e(i.value),t.set(c,n,E(i))}'
     b'q||!z){let e,t="CodexStatsigProvider.async"+(q?"":".update");return e}'
     b'suffix'
 )
@@ -591,6 +594,14 @@ assert b'function _(e,t,r=e?.getFeatureGate(t,{disableExposureLog:!0}))' in patc
 assert b'3085093835==t' in patched, 'sidebar gate fallback marker missing'
 assert b'!!e?.details.reason?.endsWith(":Recognized")' in patched, (
     'sidebar E helper not made undefined-safe')
+assert b'if(null!=r){let i=r.getFeatureGate(n);e(i.value)' not in patched, (
+    'sidebar onMount raw gate overwrite still present')
+assert b'if(r){let i=r.getFeatureGate(n);e(_(r,n,i)),t.set(c,n,E(i))}' in patched, (
+    'sidebar onMount gate fallback missing')
+assert b'toys:{statsig:["1485025891"]' not in patched, (
+    'audio visualizer toys gate not redirected')
+assert b'toys:{statsig:["3085093835"]' in patched, (
+    'audio visualizer fallback gate missing')
 assert b'q||!z){let e,t="CodexStatsigProvider.async"' not in patched, (
     'Statsig startup still blocks first render')
 assert b'!z&!q){let e,t="CodexStatsigProvider.async"' in patched, (
@@ -608,10 +619,10 @@ payload = patched[8 + new_header_size:8 + new_header_size + int(entry['size'])]
 assert entry['integrity']['hash'] == hashlib.sha256(payload).hexdigest(), (
     'webview per-file hash not refreshed')
 assert new_header_size == header_size, 'webview header size changed'
-print('ok   26.1201 webview.asar：i18n、browser-complete、侧边栏回退、快速启动和完整性哈希均已刷新')
+print('ok   26.1201 webview.asar：i18n、browser-complete、侧边栏回退、onMount、音乐律动、快速启动和完整性哈希均已刷新')
 PY
 then
-  ok "26.1201 webview.asar 端到端：i18n、browser-complete、侧边栏回退、快速启动和完整性刷新"
+  ok "26.1201 webview.asar 端到端：i18n、browser-complete、侧边栏回退、onMount、音乐律动、快速启动和完整性刷新"
 else
   bad "26.1201 webview.asar 端到端回归"
 fi
@@ -634,7 +645,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261215.1"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261215.2"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \

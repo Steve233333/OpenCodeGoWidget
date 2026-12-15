@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261215.1"
+PATCH_REVISION="20261215.2"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -438,12 +438,11 @@ else:
     print('webview browser-complete phase gate removed')
 
 # 26.1201 sidebar: 3085093835 is the master gate for the rail/contextual
-# sidebar. Offline starts can only see a stale Statsig cache that predates the
-# gate, which makes the app fall back to the legacy layout. Default the gate
-# to enabled only when there is no recognized evaluation for it; an explicit
-# server-side false stays false. The current cX6x.wc fallback is an empty stub,
-# so dropping it here changes no other gate. E is made undefined-safe with the
-# same byte length.
+# sidebar. Offline starts have no evaluation for the gate, which makes the app
+# fall back to the legacy layout. Default the gate to enabled only when there
+# is no recognized evaluation for it; an explicit server-side false stays
+# false. The current cX6x.wc fallback is an empty stub, so dropping it here
+# changes no other gate. E is made undefined-safe with the same byte length.
 SIDEBAR_GATE_OLD = (
     b'function _(e,t){return e?.getFeatureGate(t,{disableExposureLog:!0})'
     b'.value??(0,o.wc)(t)?.value??!1}'
@@ -482,9 +481,51 @@ if sidebar_gate_count:
     buf[eidx:eidx + len(SIDEBAR_E_OLD)] = (
         SIDEBAR_E_NEW
         + b' ' * (len(SIDEBAR_E_OLD) - len(SIDEBAR_E_NEW)))
-    print('webview sidebar gate fallback: missing gate now defaults on')
+
+    # The family has an onMount callback that reads the raw Statsig value and
+    # e(i.value) directly, bypassing _. Offline this overwrites our fallback
+    # with false on the first render. Route that read through _ too. if(r) is
+    # equivalent to if(null!=r) here and frees bytes for the helper call.
+    ONMOUNT_OLD = (
+        b'if(null!=r){let i=r.getFeatureGate(n);'
+        b'e(i.value),t.set(c,n,E(i))}'
+    )
+    ONMOUNT_NEW = (
+        b'if(r){let i=r.getFeatureGate(n);'
+        b'e(_(r,n,i)),t.set(c,n,E(i))}'
+    )
+    onmount_count = buf.count(ONMOUNT_OLD)
+    assert onmount_count == 1, (
+        'webview sidebar gate fallback: onMount override found %d, expected 1'
+        % onmount_count)
+    assert len(ONMOUNT_NEW) <= len(ONMOUNT_OLD), (
+        'webview sidebar gate fallback: onMount replacement too long (%d > %d)'
+        % (len(ONMOUNT_NEW), len(ONMOUNT_OLD)))
+    oidx = buf.find(ONMOUNT_OLD)
+    buf[oidx:oidx + len(ONMOUNT_OLD)] = (
+        ONMOUNT_NEW
+        + b' ' * (len(ONMOUNT_OLD) - len(ONMOUNT_NEW)))
+    print('webview sidebar gate fallback: missing gate now defaults on (including onMount)')
 else:
     print('webview sidebar gate fallback: source pattern not present - skipped')
+
+# Music visualizer / toys capability uses its own Statsig gate 1485025891.
+# Reuse the sidebar gate here so offline sessions with the visualizer setting
+# enabled keep the navigation-rail audio animation instead of disabling toys.
+TOYS_GATE_OLD = b'toys:{statsig:["1485025891"]'
+TOYS_GATE_NEW = b'toys:{statsig:["3085093835"]'
+toys_gate_count = buf.count(TOYS_GATE_OLD)
+assert toys_gate_count <= 1, (
+    'webview audio visualizer gate: found %d, expected at most 1'
+    % toys_gate_count)
+if toys_gate_count:
+    assert len(TOYS_GATE_OLD) == len(TOYS_GATE_NEW), (
+        'webview audio visualizer gate: replacement length mismatch')
+    tidx = buf.find(TOYS_GATE_OLD)
+    buf[tidx:tidx + len(TOYS_GATE_OLD)] = TOYS_GATE_NEW
+    print('webview audio visualizer: toys capability reuses sidebar fallback gate')
+else:
+    print('webview audio visualizer: toys capability gate absent - skipped')
 
 # API-key startup: CodexStatsigProvider returned a loading screen while the
 # Statsig client initialized, and on a disconnected machine initializeAsync()
