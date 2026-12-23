@@ -50,7 +50,7 @@ done
 grep -qF 'CUA_PATCHED_MARKER='"'"'args:[t+"/w.cjs",h],command:f'"'"'' "$PATCH_SH" \
   && ok "CUA wrapper 写进 app.asar，而不是只改会被重建的缓存" || bad "CUA 修复仍只改运行时缓存"
 grep -qF 'CUA_RE = re.compile(' "$PATCH_SH" \
-  && grep -qF "b'codexHome:t' in cua_scope" "$PATCH_SH" \
+  && grep -qF "cua_scope_var(b'codexHome')" "$PATCH_SH" \
   && grep -qF "source pattern not present (older build) - skipped" "$PATCH_SH" \
   && ok "app.asar CUA 源配置按结构匹配；新版补，旧版明确跳过" || bad "缺 app.asar CUA 结构匹配/旧版跳过"
 if python3 - "$PATCH_SH" <<'PY'
@@ -65,10 +65,14 @@ except ValueError:
 
 SCOPE = (b'PO:function({codexCliPath:e,codexHome:t,envVars:n=[],extraEnv:l,'
          b'nodeModuleDirs:m="",nodePath:f,nodeReplPath:h,platform:g}){')
+SCOPE_1218 = (b'PO:function({codexCliPath:e,codexHome:t,envVars:n=[],extraEnv:l,'
+              b'nodeModuleDirs:m="",nodePath:h,nodeReplPath:f,platform:g}){')
 BODY = (b'return {[`mcp_servers.${s}`]:{args:[],command:h,env:w,...0===%s.length?'
         b'{}:{env_vars:Array.from(%s)},startup_timeout_sec:120}}')
+BODY_1218 = BODY.replace(b'command:h', b'command:f')
 
-def run(name, sample, expect_err=None, expect_patch=True):
+def run(name, sample, expect_err=None, expect_patch=True,
+        marker=b'args:[t+"/w.cjs",h],command:f'):
     ns = {'re': re, 'buf': bytearray(sample)}
     err = None
     try:
@@ -89,7 +93,6 @@ def run(name, sample, expect_err=None, expect_patch=True):
     if len(out) != len(sample):
         print('FAIL %s: 长度 %d -> %d' % (name, len(sample), len(out)))
         return False
-    marker = b'args:[t+"/w.cjs",h],command:f'
     if expect_patch and marker not in out:
         print('FAIL %s: 没写入 wrapper 参数' % name)
         return False
@@ -102,10 +105,12 @@ def run(name, sample, expect_err=None, expect_patch=True):
 cases = [
     ('26.1011 形态（_）', SCOPE + BODY % (b'_', b'_'), None),
     ('26.1117 形态（k）', SCOPE + BODY % (b'k', b'k'), None),
+    ('26.1218 形态（node=h/repl=f）', SCOPE_1218 + BODY_1218 % (b'k', b'k'), None, True,
+     b'args:[t+"/w.cjs",f],command:h'),
     ('旧版源码没有 CUA 配置', b'nothing to see here', None, False),
-    ('作用域重命名',
-     SCOPE.replace(b'codexHome:t', b'codexHome:q').replace(b'nodePath:f', b'nodePath:j')
-     + BODY % (b'k', b'k'), 'launch scope changed'),
+    ('作用域变量重复',
+     SCOPE.replace(b'codexHome:t', b'codexHome:q') + b'codexHome:u'
+     + BODY % (b'k', b'k'), 'launch scope codexHome vars'),
     ('重复命中', SCOPE + BODY % (b'k', b'k') + SCOPE + BODY % (b'k', b'k'), 'found 2'),
 ]
 raise SystemExit(0 if all(run(*c) for c in cases) else 1)
@@ -661,6 +666,186 @@ else
   bad "26.1201 webview.asar 端到端回归"
 fi
 
+# 26.1215 / 26.1218 把压缩后的 Statsig 变量名再次换了；补丁必须按结构识别，
+# 并把浏览器/CUA、标签页引用、音乐律动和功能上报 loading 门都接离线 sentinel。
+if python3 - "$PATCH_SH" "$WORK/webview-modern-build" <<'PY'
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import plistlib
+import struct
+import sys
+
+import json as _json
+import re as _re
+
+patch_sh = Path(sys.argv[1])
+work_root = Path(sys.argv[2])
+text = patch_sh.read_text(encoding='utf-8')
+start_marker = '  if ! python3 -u - "$webview_asar" "$plist" >>"$LOG" 2>&1 <<\'PYEOF\'\n'
+end_marker = '\nPYEOF\n'
+try:
+    start = text.index(start_marker) + len(start_marker)
+    end = text.index(end_marker, start)
+except ValueError:
+    print('FAIL 找不到 webview i18n Python heredoc')
+    raise SystemExit(1)
+code = text[start:end]
+
+cases = [
+    {
+        'name': '26.1215',
+        'helper': 'f',
+        'recog': 'C',
+        'fallback': 's',
+        'om_client': 'i',
+        'om_eval': 'r',
+        'om_setter': 'e',
+        'om_store': 't',
+        'om_atom': '_',
+        'val_handler': 'i',
+        'val_list': 'd',
+        'val_eval': 'r',
+        'val_atom': 'p',
+        'val_rec_atom': '_',
+    },
+    {
+        'name': '26.1218',
+        'helper': 'E',
+        'recog': 'h',
+        'fallback': 'o',
+        'om_client': 'i',
+        'om_eval': 'r',
+        'om_setter': 'e',
+        'om_store': 't',
+        'om_atom': 'u',
+        'val_handler': 'r',
+        'val_list': 'c',
+        'val_eval': 'i',
+        'val_atom': 'd',
+        'val_rec_atom': 'u',
+    },
+]
+
+for c in cases:
+    work = work_root / c['name']
+    work.mkdir(parents=True)
+    asar = work / 'webview.asar'
+    plist = work / 'Info.plist'
+    content = (
+        b'prefix;let enabled=x?.get("enable_i18n",!1);'
+        b'function s(e,t,n,a){return a?.phase==="commentary"&&i._(e,t)?'
+        b'{content:"",removed:!0}:(0,r.Dk)(n?.(e)??e,t,a)}'
+        + ('function %s(e,t){return e?.getFeatureGate(t,{disableExposureLog:!0})'
+           '.value??%s.w(t)?.value??!1}' % (c['helper'], c['fallback'])).encode()
+        + ('function %s(e){return"LocalOverride"===e.details.reason||'
+           'e.details.reason?.endsWith(":Recognized")===!0}' % c['recog']).encode()
+        + (
+            'if(null!=%(oc)s){let %(oe)s=%(oc)s.getFeatureGate(n);'
+            '%(os)s(%(oe)s.value),%(ot)s.set(%(oa)s,n,%(r)s(%(oe)s))}'
+            % {
+                'oc': c['om_client'], 'oe': c['om_eval'], 'os': c['om_setter'],
+                'ot': c['om_store'], 'oa': c['om_atom'], 'r': c['recog'],
+            }
+        ).encode()
+        + (
+            '%(vh)s=()=>{for(let n of e.get(%(vl)s)){let %(ve)s=t.getFeatureGate(n);'
+            'e.set(%(va)s,n,%(ve)s.value),e.set(%(vra)s,n,%(r)s(%(ve)s))}}'
+            % {
+                'vh': c['val_handler'], 'vl': c['val_list'], 've': c['val_eval'],
+                'va': c['val_atom'], 'vra': c['val_rec_atom'], 'r': c['recog'],
+            }
+        ).encode()
+        + b'toys:{statsig:["1485025891"]'
+        + b'var gates=["410262010","410065390","1506311413","1892382740","2521882900"];'
+        + b'y||el.isLoading||em.isLoading;'
+        + b'r||n?"loading":"statsig-disabled";'
+        + b'suffix'
+    )
+    content_hash = hashlib.sha256(content).hexdigest()
+    header_obj = {
+        'files': {
+            'main.js': {
+                'size': len(content),
+                'offset': '0',
+                'integrity': {
+                    'algorithm': 'SHA256',
+                    'hash': content_hash,
+                    'blockSize': 4194304,
+                    'blocks': [content_hash],
+                },
+            },
+        },
+    }
+    header = json.dumps(header_obj, separators=(',', ':')).encode()
+    header_size = ((len(header) + 8 + 3) // 4) * 4
+    raw = (
+        struct.pack('<IIII', 4, header_size, header_size - 4, len(header))
+        + header + b'\0' * (header_size - 8 - len(header)) + content
+    )
+    asar.write_bytes(raw)
+    with plist.open('wb') as fh:
+        plistlib.dump({
+            'ElectronAsarIntegrity': {
+                'Resources/webview.asar': {
+                    'algorithm': 'SHA256', 'hash': '0' * 64,
+                },
+            },
+        }, fh)
+
+    old_argv = sys.argv[:]
+    sys.argv = ['-', str(asar), str(plist)]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(compile(code, '<webview-modern>', 'exec'), {})
+    finally:
+        sys.argv = old_argv
+
+    patched = asar.read_bytes()
+    assert len(patched) == len(raw), '%s webview size changed' % c['name']
+    assert b'.phase==="commentary"' not in patched, '%s browser phase gate remains' % c['name']
+    assert b'browser-phase-patch' in patched, '%s browser phase marker missing' % c['name']
+    assert b'get("enable_i18n",!1)' not in patched and b'get("enable_i18n",!0)' in patched
+    assert b'modern Statsig gate fallback: helper/recognizer/onMount/values_updated patched' in out.getvalue().encode()
+    assert b'offline fallback: modern gate ids redirected to sentinel' in out.getvalue().encode()
+    assert b'function %s(e,t,r0=e?.getFeatureGate(t,{disableExposureLog:!0})){return %s(r0)?r0.value:"x"==t}' % (
+        c['helper'].encode(), c['recog'].encode()) in patched
+    assert b'function %s(e){return e?.details.reason==="LocalOverride"||!!e?.details.reason?.endsWith(":Recognized")}' % c['recog'].encode() in patched
+    assert b'if(i){let r=i.getFeatureGate(n);e(%s(i,n,r)),t.set(%s,n,%s(r))}' % (
+        c['helper'].encode(), c['om_atom'].encode(), c['recog'].encode()) in patched
+    assert b'%s=%s=>{for(let n of e.get(%s)){%s=t.getFeatureGate(n);e.set(%s,n,%s(t,n,%s)),e.set(%s,n,%s(%s))}}' % (
+        c['val_handler'].encode(), c['val_eval'].encode(), c['val_list'].encode(),
+        c['val_eval'].encode(), c['val_atom'].encode(), c['helper'].encode(),
+        c['val_eval'].encode(), c['val_rec_atom'].encode(), c['recog'].encode(),
+        c['val_eval'].encode()) in patched
+    for gate in (b'410262010', b'410065390', b'1506311413', b'1892382740', b'2521882900'):
+        assert gate not in patched, '%s gate survived: %s' % (c['name'], gate.decode())
+    assert b'y||el.isLoading' not in patched and b'0||el.isLoading' in patched
+    assert b'r||n?"loading"' not in patched and b'n?"loading"' in patched
+    assert b'toys:{statsig:["x"]' in patched
+    assert patched.count(b'"x"') >= 6, '%s sentinel gate ids missing' % c['name']
+    _, new_header_size, _, new_json_size = struct.unpack('<IIII', patched[:16])
+    new_header = patched[16:16 + new_json_size]
+    expected_hash = hashlib.sha256(new_header).hexdigest()
+    with plist.open('rb') as fh:
+        pl = plistlib.load(fh)
+    assert pl['ElectronAsarIntegrity']['Resources/webview.asar']['hash'] == expected_hash
+    parsed = json.loads(new_header.decode('utf-8'))
+    entry = parsed['files']['main.js']
+    payload = patched[8 + new_header_size:8 + new_header_size + int(entry['size'])]
+    assert entry['integrity']['hash'] == hashlib.sha256(payload).hexdigest()
+
+print('ok   26.1215/26.1218 webview.asar：结构匹配、离线门、标签页、音乐律动、browser-complete 与 integrity 全部通过')
+PY
+then
+  ok "26.1215/26.1218 webview.asar 端到端：压缩变量漂移、离线门和完整性刷新"
+else
+  bad "26.1215/26.1218 webview.asar 端到端回归"
+fi
+
 grep -qF '"$RES_DIR"/patch/scripts/*' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
   && ok "安装器会把 CUA wrapper 脚本同步进 picker-patch" || bad "安装器漏同步 CUA wrapper 脚本"
 grep -qF 'PATCH_REV=' "$ROOT/Resources/codex/setup/steps/100-patched-app.sh" \
@@ -679,7 +864,7 @@ grep -qF '文件存在，但补丁未完成' "$ROOT/Resources/codex/setup/steps/
 # 然后 open 旧副本 → **假成功**，副本还停在旧版本。
 grep -qF 'version mismatch (patched=$marker_ver, source=$current) → rebuilding' "$PATCH_SH" \
   && ok "install() 版本感知（marker≠源码版本必须重建）" || bad "install() 又变回「只看 is_patched」的假成功"
-grep -qF 'PATCH_REVISION="20261215.5"' "$PATCH_SH" \
+grep -qF 'PATCH_REVISION="20261224.1"' "$PATCH_SH" \
   && grep -qF 'patch revision mismatch' "$PATCH_SH" \
   && grep -qF '[ "$marker_rev" = "$PATCH_REVISION" ] && copy_healthy' "$PATCH_SH" \
   && grep -qF '"patchRevision":"%s"' "$PATCH_SH" \
@@ -880,6 +1065,17 @@ EOF
   bash "$WORK/link-harness-nolink.sh"
   [ -e "$HOME_N/.local/bin/codex" ] && bad "不该主动创建软链" || ok "没有软链时不去创建（不打扰别的机器）"
 fi
+
+# 2026-12-24：新机只有 macOS 自带 LibreSSL 时，openssl req 不支持 -extfile；
+# 使用多次 -addext 才在 LibreSSL / Homebrew OpenSSL 两套都能生成证书。
+SIGN_STEP="$ROOT/Resources/codex/setup/steps/30-signing.sh"
+grep -qF -- '-addext "basicConstraints=critical,CA:true"' "$SIGN_STEP" \
+  && ! grep -qF -- '-extfile "$extfile"' "$SIGN_STEP" \
+  && ok "证书生成兼容 LibreSSL/OpenSSL（req -addext，不再依赖 -extfile）" \
+  || bad "证书生成仍用 LibreSSL 不支持的 -extfile"
+grep -qF 'codesign --force --deep --sign - --entitlements "$BASE/certs/ent2.plist"' "$PATCH_SH" \
+  && ok "ad-hoc 回退签名保留 ent2.plist entitlements" \
+  || bad "ad-hoc 回退签名丢了 entitlements"
 
 echo
 if [ "$FAIL" = 0 ]; then

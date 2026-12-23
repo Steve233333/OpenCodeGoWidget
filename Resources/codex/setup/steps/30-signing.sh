@@ -72,24 +72,17 @@ ensure_codex_signing_cert() {
     return 0
   fi
   log "生成本机自签证书 Codex Patched Signing (RSA2048, 10年)..."
-  local extfile
-  extfile="$(mktemp)"
-  cat > "$extfile" <<'EXTEOF'
-basicConstraints=critical,CA:true
-keyUsage=critical,digitalSignature,keyCertSign,cRLSign
-extendedKeyUsage=codeSigning
-subjectKeyIdentifier=hash
-authorityKeyIdentifier=keyid:always,issuer
-EXTEOF
   if ! openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout "$key" -out "$crt" -days 3650 \
     -subj "/OU=2DC432GLL2/CN=Codex Patched Signing/O=steve233" \
-    -extfile "$extfile" >>"$LOG" 2>&1; then
+    -addext "basicConstraints=critical,CA:true" \
+    -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
+    -addext "extendedKeyUsage=codeSigning" \
+    -addext "subjectKeyIdentifier=hash" \
+    -addext "authorityKeyIdentifier=keyid:always,issuer" >>"$LOG" 2>&1; then
     log "WARN: openssl 生成证书失败，将回退到 ad-hoc 签名"
-    rm -f "$extfile"
     return 1
   fi
-  rm -f "$extfile"
   chmod 600 "$key" 2>/dev/null || true
   if ! openssl pkcs12 -export -legacy -out "$p12" -inkey "$key" -in "$crt" -password pass:codex123 >>"$LOG" 2>&1; then
     openssl pkcs12 -export -out "$p12" -inkey "$key" -in "$crt" -password pass:codex123 >>"$LOG" 2>&1 || true

@@ -8,8 +8,8 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 ## 架构总览
 
 ```
-~/Applications/ChatGPT.app                   官方版（当前 26.1201.41126；SOURCE 也兼容 /Applications/ChatGPT.app）
-~/Applications/ChatGPT-Patched.app           DeepSeek 副本（同版本，补丁代际当前 20261215.5）
+~/Applications/ChatGPT.app                   官方版（2026-12-24 当前 26.1218.42203 / 最新 appcast 26.1218.51550；SOURCE 也兼容 /Applications/ChatGPT.app）
+~/Applications/ChatGPT-Patched.app           DeepSeek 副本（同版本，补丁代际当前 20261224.1）
 ~/.codex-deepseek/                           副本 CODEX_HOME（会话/登录/记忆全隔离；模型数以 models.json 为准，别写死）
 ~/Library/Application Support/Codex-Patched/  副本 Electron userData（缓存/登录态/Statsig 缓存）
 ~/.codex/picker-patch/                       线上补丁脚本、证书、备份和 patch-state.json
@@ -17,8 +17,9 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 ~/Library/LaunchAgents/com.steve233.codex-picker-patch.plist  launchd 自动检查更新
 ```
 
-**2026-12-16 当前基线**：官方与副本 `26.1201.41126`，小组件 `1.1.11.127`，
-`PATCH_REVISION=20261215.5`。历史章节保留当时版本号；先读本节和 §50–53，不要把旧路径或旧闸值当现状。
+**2026-12-24 当前基线**：官方 `26.1218.42203`（appcast 最新 `26.1218.51550`），
+小组件 `1.1.11.128`，`PATCH_REVISION=20261224.1`。历史章节保留当时版本号；
+先读本节和 §50–53，不要把旧路径或旧闸值当现状。
 
 副本由以下层次组成：
 
@@ -38,7 +39,7 @@ description: 维护 ChatGPT 桌面版 DeepSeek 双开副本（ChatGPT-Patched.ap
 | 副本 | `~/Applications/ChatGPT-Patched.app`（主程序 `Contents/MacOS/ChatGPT.bin`，壳是 `ChatGPT`） |
 | patch 脚本 | 工程：`~/Library/Project/OpenCodeGoWidget/Resources/codex/patch/patch.sh`；线上：`~/.codex/picker-patch/patch.sh` |
 | 补丁标记 | `~/.codex/picker-patch/patch-state.json`（`sourceVersion` + `patchRevision` + `builtAt`） |
-| 小组件 | `/Applications/OpenCode 小组件.app`（当前 1.1.11.127 / build 111127） |
+| 小组件 | `/Applications/OpenCode 小组件.app`（当前 1.1.11.128 / build 1111128） |
 | 维护 skill | 仓库：`Resources/codex/skills/codex-patched-maintenance/SKILL.md`；运行时：`~/.codex-deepseek/skills/codex-patched-maintenance/SKILL.md` |
 | 证书 | `~/.codex/picker-patch/certs/codex-sign2.{crt,key,p12}` |
 | entitlements | `~/.codex/picker-patch/certs/ent2.plist` |
@@ -214,7 +215,7 @@ cd ~/Library/Project/OpenCodeGoWidget
 ## 环境事实备忘
 
 - macOS：darwin（Apple Silicon）；证书 p12 需 `-legacy`（openssl 3.x）
-- **当前状态（2026-12-16）**：官方/副本 `26.1201.41126`，小组件 `1.1.11.127`，补丁代际 `20261215.5`；实际配置后看 `patch-state.json`，不要沿用历史版本。
+- **当前状态（2026-12-24）**：官方 `26.1218.42203`，小组件 `1.1.11.128`，补丁代际 `20261224.1`；实际配置后看 `patch-state.json`，不要沿用历史版本。
 - `models.json`：副本 `~/.codex-deepseek/models.json`，模板 `Resources/codex/templates/models.json`；**个数会随接入变化，查 `jq '.models|length'`，不要写死**（2026-12-16 本机副本 31 条，模板 50 条是不同用途）。搜索能力看 `supports_search_tool` 与 `web_search_tool_type`，新增模型不要默认打开托管 `web_search`。
 - **排序由 `priority` 字段决定，数组顺序只做同值稳定排序**；重排时 `models.json` 条目和 `priority` 一起改，先备份。当前默认模型从 `config.toml` 读，2026-12-16 为 `deepseek-v4.1-flash-go` + `max`。
 - 视觉代理：launchd 常驻 `com.agent-relay`（端口 19100），另有 `codex-vpn-502-fix` 处理代理与本地网络的 502。
@@ -1224,8 +1225,9 @@ mcp_server_startup_status_updated server=cua_repl status=ready
 2. `~/.codex/picker-patch/patch.log`：确认没有 `ABORTED`、`integrit`、`re-signed`
    失败；最新 app 日志搜 `browser_use_availability_resolved` 与
    `mcp_server_startup_status_updated`。
-3. 确认 `webview.asar` 是当前 UI 真源（不是旧的 `app.asar`），`patch.sh` 的
-   `WEBVIEW_OFFLINE_FALLBACK_PATCHES` 是否包含目标门 ID。
+3. 确认 `webview.asar` 是当前 UI 真源（不是旧的 `app.asar`），且补丁代际支持当前
+   Codex 版本；26.1201 走 `WEBVIEW_OFFLINE_FALLBACK_PATCHES`，26.1215+ 走结构化的
+   `MODERN_HELPER_RE`/`MODERN_ONMOUNT_RE`/`MODERN_VALUES_RE` + sentinel `x`。
 4. 看目标功能实际使用的 Statsig 常量：主侧边栏 `3085093835`、浏览器/CUA
    `410262010/410065390/1506311413/1892382740`、标签页引用 `2521882900`、
    音乐律动 `1485025891`。漏一个独立门，就会出现“功能大半好了、某入口仍要 VPN”。
@@ -1233,3 +1235,47 @@ mcp_server_startup_status_updated server=cua_repl status=ready
    `@` 看 Tabs 是否出现；再点进候选确认不是仅有菜单占位。
 6. 修复后把补丁代际递增、跑 `./build.sh --test`，发新版小组件并让用户
    “退出副本 → 配置 → 重开”；不要凭旧进程热改 asar。
+
+### 54. 26.1215/26.1218 压缩名再漂移 + LibreSSL 自签证书失败（2026-12-24，1.1.11.128）
+
+症状：另一台新电脑升级到官方 `26.1218.42203` 后配置，日志在
+`webview.asar i18n/integrity refresh failed` 中止，随后自检报「副本存在但补丁未完成」；
+前面还有 `openssl 生成证书失败，将回退到 ad-hoc 签名`。Key、代理和 48 个模型都正常。
+
+根因（两处独立问题）：
+
+- 26.1215/26.1218 再次改变 webview 压缩变量名：Statsig helper/recognizer 分别从
+  26.1201 的 `_ / E` 变成 `f / C`，再变成 `E / h`（模块 `OMIV` -> `zEAl`），
+  onMount / `values_updated` 的变量也随之变化。旧补丁按固定单字母硬编码，出现
+  部分门命中（`2521882900`、`r||n?"loading"`）而新浏览器门全不命中；严格全匹配
+  断言失败，脚本按设计清掉 staging，留下未打补丁的官方原版。
+- 26.1218 的浏览器完成标记解析也变为
+  `a?.phase==="commentary"&&i._(e,t)?...`，旧的 ternary 正则无法命中。
+- 新机没有 Homebrew OpenSSL 时 `/usr/bin/openssl` 是 LibreSSL 3.3.6；它支持
+  `req -addext`，但不支持原先的 `req -extfile`。旧脚本因此证书生成失败，随后
+  ad-hoc 回退又没有带 `ent2.plist`。
+- app.asar 的 CUA 配置在 26.1218 里参数顺序换成 `nodePath:h,nodeReplPath:f`；
+  旧脚本写死 `args:[t+"/w.cjs",h],command:f`，会把两个变量对调。现在从作用域
+  自动捕获 `codexHome` / `nodePath` / `nodeReplPath`，26.1218 应落成
+  `args:[t+"/w.cjs",f],command:h`。
+
+修法（1.1.11.128，补丁代际 `20261224.1`）：
+
+- 去掉 webview 固定字母假设，按结构正则捕获 helper/recognizer/onMount/
+  `values_updated` 的当前变量名；26.1215+ 把浏览器/CUA、标签页、toys 门改到
+  本地 sentinel `x`，并去掉 `y||el.isLoading` 与 `r||n?"loading"` 两类阻塞。
+  该 sentinel 的语义是离线/在线都保持这些已启用的功能，不再跟随原 Statsig 门的值。
+- 浏览器完成标记同时兼容 26.1201 ternary、26.1215 无 `(0,)` ternary、26.1218
+  `&&` 三种解析形态。
+- `30-signing.sh` 用重复 `-addext` 生成证书扩展（LibreSSL 3.3.6 与 OpenSSL 4.1.1
+  均实测通过）；PKCS#12 先 `-legacy`、失败回落普通导出。ad-hoc 兜底签名也带
+  `ent2.plist`，避免丢 application-groups / automation 等权限。
+- 实测：`./build.sh --test` 全绿；在隔离 HOME 用官方 `26.1218.42203` 做完整
+  `build_patched`，`webview.asar` 15,052 个文件 integrity 刷新，app.asar 重新签名，
+  外层与嵌套 `CodexCLI.app` 验签均通过，marker 为
+  `{"sourceVersion":"26.1218.42203","patchRevision":"20261224.1"}`。
+
+验收：新机更新小组件到 `1.1.11.128` 后点一次「配置」；日志应完成
+`webview.asar ... size unchanged`、`asar integrity refreshed`、`re-signed`、
+`codesign verify passed`、`marker written: 26.1218.42203`，输出 48 个模型并
+最终自检全通过（不再把未打补丁的官方原版当成成功副本）。

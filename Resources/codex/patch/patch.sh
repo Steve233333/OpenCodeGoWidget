@@ -11,7 +11,7 @@ AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 CODEX_HOME_DIR="$HOME/.codex-deepseek"
 # 兼容补丁代际号。官方版本号相同不代表现有副本已经包含本轮修法，安装器/--install
 # 用它强制重建一次。以后修改 asar 补丁语义时必须同步递增。
-PATCH_REVISION="20261215.5"
+PATCH_REVISION="20261224.1"
 
 # Self-signed code signing identity (Plan B): stable TCC authorization across
 # rebuilds. Keychain lives at ~/Library/Keychains/codex-signing.keychain-db.
@@ -413,9 +413,12 @@ else:
 # its commentary-phase gate; ordinary text still returns undefined, so only
 # the internal completion marker changes rendering.
 BROWSER_GATE_RE = re.compile(
-    rb'([A-Za-z_$][A-Za-z0-9_$]*)\?\.phase==="commentary"\?'
-    rb'\(0,([A-Za-z_$][A-Za-z0-9_$]*)\._\)'
-    rb'\(([A-Za-z_$][A-Za-z0-9_$]*),([A-Za-z_$][A-Za-z0-9_$]*)\):void 0'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\?\.phase==="commentary"(?:'
+    rb'\?(?:\(0,)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\._\)|\._)'
+    rb'\(([A-Za-z_$][A-Za-z0-9_$]*),([A-Za-z_$][A-Za-z0-9_$]*)\)(?::void 0)?'
+    rb'|&&(?:\(0,)?([A-Za-z_$][A-Za-z0-9_$]*)(?:\._\)|\._)'
+    rb'\(([A-Za-z_$][A-Za-z0-9_$]*),([A-Za-z_$][A-Za-z0-9_$]*)\)'
+    rb')'
 )
 browser_hits = list(BROWSER_GATE_RE.finditer(buf))
 assert len(browser_hits) <= 1, (
@@ -428,8 +431,11 @@ else:
     browser_old = browser.group(0)
     assert b'{content:"",removed:!0}' in buf[browser.end():browser.end() + 250], (
         'webview browser-complete parser consumer not found nearby')
-    browser_new = b'(0,%s._)(%s,%s)/*browser-phase-patch*/' % (
-        browser.group(2), browser.group(3), browser.group(4))
+    browser_module = browser.group(2) or browser.group(5)
+    browser_arg1 = browser.group(3) or browser.group(6)
+    browser_arg2 = browser.group(4) or browser.group(7)
+    browser_new = b'%s._(%s,%s)/*browser-phase-patch*/' % (
+        browser_module, browser_arg1, browser_arg2)
     assert len(browser_new) <= len(browser_old), (
         'webview browser-complete replacement too long (%d > %d)'
         % (len(browser_new), len(browser_old)))
@@ -463,6 +469,7 @@ sidebar_gate_count = buf.count(SIDEBAR_GATE_OLD)
 assert sidebar_gate_count <= 1, (
     'webview sidebar gate fallback: found %d, expected at most 1'
     % sidebar_gate_count)
+legacy_gate_patched = False
 if sidebar_gate_count:
     assert buf.count(SIDEBAR_E_OLD) == 1, (
         'webview sidebar gate fallback: E helper not found')
@@ -529,24 +536,142 @@ if sidebar_gate_count:
         VALUES_UPDATED_NEW
         + b' ' * (len(VALUES_UPDATED_OLD) - len(VALUES_UPDATED_NEW)))
     print('webview sidebar gate fallback: missing gate now defaults on (onMount + values_updated)')
+    legacy_gate_patched = True
 else:
     print('webview sidebar gate fallback: source pattern not present - skipped')
+
+# 26.1215/26.1218 re-minified the Statsig gate store (OMIV/zEAl). The helper,
+# recognizer and reactive subscribers changed names, but the structure is the
+# same. Patch structurally and use a private always-on sentinel gate ("x") for
+# only the browser/CUA/tab/toys checks below. Explicit evaluations for real
+# gates remain untouched.
+MODERN_HELPER_RE = re.compile(
+    rb'function ([A-Za-z_$][A-Za-z0-9_$]*)\(([A-Za-z_$][A-Za-z0-9_$]*),'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\)\{return \2\?\.getFeatureGate\(\3,'
+    rb'\{disableExposureLog:!0\}\)\.value\?\?'
+    rb'(?:\(0,[A-Za-z_$][A-Za-z0-9_$]*\.[A-Za-z0-9_$]*\)|'
+    rb'[A-Za-z_$][A-Za-z0-9_$]*\.[A-Za-z0-9_$]*)\(\3\)\?\.value\?\?!1\}'
+)
+MODERN_RECOG_RE = re.compile(
+    rb'function ([A-Za-z_$][A-Za-z0-9_$]*)\(([A-Za-z_$][A-Za-z0-9_$]*)\)'
+    rb'\{return"LocalOverride"===\2\.details\.reason\|\|'
+    rb'\2\.details\.reason\?\.endsWith\(":Recognized"\)===!0\}'
+)
+MODERN_ONMOUNT_RE = re.compile(
+    rb'if\(null!=([A-Za-z_$][A-Za-z0-9_$]*)\)\{let '
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)=\1\.getFeatureGate\(([A-Za-z_$][A-Za-z0-9_$]*)\);'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\(\2\.value\),'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\.set\(([A-Za-z_$][A-Za-z0-9_$]*),\3,'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\(\2\)\)\}'
+)
+MODERN_VALUES_RE = re.compile(
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)=\(\)=>\{for\(let '
+    rb'([A-Za-z_$][A-Za-z0-9_$]*) of ([A-Za-z_$][A-Za-z0-9_$]*)\.get\('
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\)\)\{let ([A-Za-z_$][A-Za-z0-9_$]*)='
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\.getFeatureGate\(\2\);'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\.set\(([A-Za-z_$][A-Za-z0-9_$]*),\2,'
+    rb'\5\.value\),\7\.set\(([A-Za-z_$][A-Za-z0-9_$]*),\2,'
+    rb'([A-Za-z_$][A-Za-z0-9_$]*)\(\5\)\)\}\}'
+)
+MODERN_SENTINEL = b'x'
+modern_gate_patched = False
+if not legacy_gate_patched:
+    mh = MODERN_HELPER_RE.search(buf)
+    mr = MODERN_RECOG_RE.search(buf)
+    mo = MODERN_ONMOUNT_RE.search(buf)
+    mv = MODERN_VALUES_RE.search(buf)
+    modern_hits = [mh, mr, mo, mv]
+    if any(modern_hits):
+        assert all(m is not None for m in modern_hits), (
+            'modern Statsig gate fallback: partial structural match %s'
+            % [m is not None for m in modern_hits])
+        assert all(len(mx.findall(buf)) == 1 for mx in (
+            MODERN_HELPER_RE, MODERN_RECOG_RE, MODERN_ONMOUNT_RE, MODERN_VALUES_RE
+        )), 'modern Statsig gate fallback: duplicate structural matches'
+
+        helper_name = mh.group(1).decode()
+        helper_client = mh.group(2).decode()
+        helper_gate = mh.group(3).decode()
+        recog_name = mr.group(1).decode()
+        recog_arg = mr.group(2).decode()
+        client_var, eval_var, key_var, raw_setter, rail_store, rail_gate, rec_name = (
+            x.decode() for x in mo.groups()
+        )
+        (
+            handler_var, loop_var, client_getter, list_var, loop_eval,
+            raw_client, raw_setter2, raw_gate, rec_gate, rec_name2,
+        ) = (x.decode() for x in mv.groups())
+
+        helper_new = (
+            'function %s(%s,%s,r0=%s?.getFeatureGate(%s,{disableExposureLog:!0}))'
+            '{return %s(r0)?r0.value:"%s"==%s}'
+            % (helper_name, helper_client, helper_gate, helper_client, helper_gate,
+               recog_name, MODERN_SENTINEL.decode(), helper_gate)
+        ).encode()
+        recog_new = (
+            'function %s(%s){return %s?.details.reason==="LocalOverride"||'
+            '!!%s?.details.reason?.endsWith(":Recognized")}'
+            % (recog_name, recog_arg, recog_arg, recog_arg)
+        ).encode()
+        onmount_new = (
+            'if(%s){let %s=%s.getFeatureGate(%s);%s(%s(%s,%s,%s)),'
+            '%s.set(%s,%s,%s(%s))}'
+            % (client_var, eval_var, client_var, key_var, raw_setter, helper_name,
+               client_var, key_var, eval_var, rail_store, rail_gate, key_var,
+               rec_name, eval_var)
+        ).encode()
+        values_new = (
+            '%s=%s=>{for(let %s of %s.get(%s)){%s=%s.getFeatureGate(%s);'
+            '%s.set(%s,%s,%s(%s,%s,%s)),%s.set(%s,%s,%s(%s))}}'
+            % (handler_var, loop_eval, loop_var, client_getter, list_var,
+               loop_eval, raw_client, loop_var, raw_setter2, raw_gate, loop_var,
+               helper_name, raw_client, loop_var, loop_eval, raw_setter2, rec_gate,
+               loop_var, rec_name2, loop_eval)
+        ).encode()
+        for old_match, new_bytes, label in (
+            (mh, helper_new, 'helper'),
+            (mr, recog_new, 'recognizer'),
+            (mo, onmount_new, 'onMount'),
+            (mv, values_new, 'values_updated'),
+        ):
+            old_bytes = old_match.group(0)
+            assert len(new_bytes) <= len(old_bytes), (
+                'modern Statsig gate fallback: %s replacement too long (%d > %d)'
+                % (label, len(new_bytes), len(old_bytes)))
+            buf[old_match.start():old_match.end()] = (
+                new_bytes + b' ' * (len(old_bytes) - len(new_bytes)))
+        modern_gate_patched = True
+        print('webview modern Statsig gate fallback: helper/recognizer/onMount/values_updated patched')
+    else:
+        print('webview modern Statsig gate fallback: source pattern not present - skipped')
 
 # Music visualizer / toys capability uses its own Statsig gate 1485025891.
 # Reuse the sidebar gate here so offline sessions with the visualizer setting
 # enabled keep the navigation-rail audio animation instead of disabling toys.
 TOYS_GATE_OLD = b'toys:{statsig:["1485025891"]'
 TOYS_GATE_NEW = b'toys:{statsig:["3085093835"]'
+TOYS_GATE_MODERN = b'toys:{statsig:["x"]'
 toys_gate_count = buf.count(TOYS_GATE_OLD)
 assert toys_gate_count <= 1, (
     'webview audio visualizer gate: found %d, expected at most 1'
     % toys_gate_count)
 if toys_gate_count:
-    assert len(TOYS_GATE_OLD) == len(TOYS_GATE_NEW), (
-        'webview audio visualizer gate: replacement length mismatch')
-    tidx = buf.find(TOYS_GATE_OLD)
-    buf[tidx:tidx + len(TOYS_GATE_OLD)] = TOYS_GATE_NEW
-    print('webview audio visualizer: toys capability reuses sidebar fallback gate')
+    if legacy_gate_patched:
+        toys_new = TOYS_GATE_NEW
+    elif modern_gate_patched:
+        toys_new = TOYS_GATE_MODERN
+    else:
+        toys_new = None
+    if toys_new is None:
+        print('webview audio visualizer: no offline gate helper matched - skipped')
+    else:
+        assert len(toys_new) <= len(TOYS_GATE_OLD), (
+            'webview audio visualizer gate: replacement too long (%d > %d)'
+            % (len(toys_new), len(TOYS_GATE_OLD)))
+        tidx = buf.find(TOYS_GATE_OLD)
+        buf[tidx:tidx + len(TOYS_GATE_OLD)] = (
+            toys_new + b' ' * (len(TOYS_GATE_OLD) - len(toys_new)))
+        print('webview audio visualizer: toys capability uses offline fallback')
 else:
     print('webview audio visualizer: toys capability gate absent - skipped')
 
@@ -592,40 +717,88 @@ WEBVIEW_OFFLINE_FALLBACK_PATCHES = [
         'Statsig loading guard in feature dispatch',
     ),
     (
-        b'r||n?"loading"',
-        b'n?"loading"',
-        'skysight Statsig loading guard',
-    ),
-    (
         b'ej.isLoading||"loading"===H||"loading"===F.status',
         b'ej.isLoading||!1||"loading"===F.status',
         'sites loading guard in feature dispatch',
     ),
 ]
-fallback_counts = [buf.count(old) for old, _, _ in WEBVIEW_OFFLINE_FALLBACK_PATCHES]
-assert all(c <= 1 for c in fallback_counts), (
-    'webview browser/CUA offline fallback: duplicate source patterns %s'
-    % [
-        (label, c)
-        for (_, _, label), c in zip(WEBVIEW_OFFLINE_FALLBACK_PATCHES, fallback_counts)
-        if c > 1
-    ])
-if any(fallback_counts):
-    assert all(c == 1 for c in fallback_counts), (
-        'webview browser/CUA offline fallback: partial source match %s'
+if legacy_gate_patched:
+    fallback_counts = [buf.count(old) for old, _, _ in WEBVIEW_OFFLINE_FALLBACK_PATCHES]
+    assert all(c <= 1 for c in fallback_counts), (
+        'webview browser/CUA offline fallback: duplicate source patterns %s'
         % [
             (label, c)
             for (_, _, label), c in zip(WEBVIEW_OFFLINE_FALLBACK_PATCHES, fallback_counts)
+            if c > 1
         ])
-    for old, new, label in WEBVIEW_OFFLINE_FALLBACK_PATCHES:
-        assert len(new) <= len(old), (
-            'webview browser/CUA offline fallback: %s replacement too long (%d > %d)'
-            % (label, len(new), len(old)))
-        idx = buf.find(old)
-        buf[idx:idx + len(old)] = new + b' ' * (len(old) - len(new))
-    print('webview browser/CUA offline fallback: browser gates and loading guards patched')
+    if any(fallback_counts):
+        assert all(c == 1 for c in fallback_counts), (
+            'webview browser/CUA offline fallback: partial source match %s'
+            % [
+                (label, c)
+                for (_, _, label), c in zip(WEBVIEW_OFFLINE_FALLBACK_PATCHES, fallback_counts)
+            ])
+        for old, new, label in WEBVIEW_OFFLINE_FALLBACK_PATCHES:
+            assert len(new) <= len(old), (
+                'webview browser/CUA offline fallback: %s replacement too long (%d > %d)'
+                % (label, len(new), len(old)))
+            idx = buf.find(old)
+            buf[idx:idx + len(old)] = new + b' ' * (len(old) - len(new))
+        print('webview browser/CUA offline fallback: browser gates and loading guards patched')
+    else:
+        print('webview browser/CUA offline fallback: source patterns not present - skipped')
 else:
-    print('webview browser/CUA offline fallback: source patterns not present - skipped')
+    print('webview browser/CUA offline fallback: legacy patterns not applicable - skipped')
+
+# 26.1215/26.1218 use the structural helper patch above. Their gates live under
+# different minified modules, so redirect the gate-id literals themselves to
+# the sentinel ("x") understood by the patched helper.
+if modern_gate_patched:
+    MODERN_GATES = [
+        (b'"410262010"', 'in-app browser gate'),
+        (b'"410065390"', 'external browser gate'),
+        (b'"1506311413"', 'computer use gate'),
+        (b'"1892382740"', 'browserUseTinysky gate'),
+        (b'"2521882900"', 'browser tab mention gate'),
+    ]
+    for old, label in MODERN_GATES:
+        n = buf.count(old)
+        assert n >= 1, 'modern %s: source pattern not found' % label
+        new = b'"x"'
+        assert len(new) <= len(old), 'modern %s: replacement too long' % label
+        buf = buf.replace(old, new + b' ' * (len(old) - len(new)))
+    print('webview browser/CUA/tab offline fallback: modern gate ids redirected to sentinel')
+
+    MODERN_DISPATCH_LOADING_OLD = b'y||el.isLoading'
+    MODERN_DISPATCH_LOADING_NEW = b'0||el.isLoading'
+    modern_loading_count = buf.count(MODERN_DISPATCH_LOADING_OLD)
+    assert modern_loading_count == 1, (
+        'modern Statsig dispatch loading guard: found %d, expected 1'
+        % modern_loading_count)
+    assert len(MODERN_DISPATCH_LOADING_NEW) == len(MODERN_DISPATCH_LOADING_OLD)
+    idx = buf.find(MODERN_DISPATCH_LOADING_OLD)
+    buf[idx:idx + len(MODERN_DISPATCH_LOADING_OLD)] = MODERN_DISPATCH_LOADING_NEW
+    print('webview Statsig dispatch loading guard removed')
+else:
+    print('webview modern gate-id fallback not applicable - skipped')
+
+# Sky sight/computing history availability also waits on Statsig loading.
+# Same expression survived the 26.1201 -> 26.1215/26.1218 minifier drift.
+SKYSIGHT_LOADING_OLD = b'r||n?"loading"'
+SKYSIGHT_LOADING_NEW = b'n?"loading"'
+skysight_loading_count = buf.count(SKYSIGHT_LOADING_OLD)
+assert skysight_loading_count <= 1, (
+    'skysight Statsig loading guard: found %d, expected at most 1'
+    % skysight_loading_count)
+if skysight_loading_count:
+    assert len(SKYSIGHT_LOADING_NEW) <= len(SKYSIGHT_LOADING_OLD)
+    idx = buf.find(SKYSIGHT_LOADING_OLD)
+    buf[idx:idx + len(SKYSIGHT_LOADING_OLD)] = (
+        SKYSIGHT_LOADING_NEW
+        + b' ' * (len(SKYSIGHT_LOADING_OLD) - len(SKYSIGHT_LOADING_NEW)))
+    print('webview skysight Statsig loading guard patched')
+else:
+    print('webview skysight Statsig loading guard absent - skipped')
 
 # API-key startup: CodexStatsigProvider returned a loading screen while the
 # Statsig client initialized, and on a disconnected machine initializeAsync()
@@ -767,12 +940,23 @@ else:
     cua = cua_hits[0]
     cua_old = cua.group(0)
     cua_scope = buf[max(0, cua.start() - 8192):cua.start()]
-    assert b'codexHome:t' in cua_scope and b'nodePath:f' in cua_scope, (
-        'cua signed-node wrapper: launch scope changed (codexHome:t / nodePath:f missing)')
+    def cua_scope_var(label):
+        vals = set(re.findall(rb'\b' + label + rb':([A-Za-z_$][A-Za-z0-9_$]*)', cua_scope))
+        assert len(vals) == 1, (
+            'cua signed-node wrapper: launch scope %s vars=%s'
+            % (label.decode(), sorted(v.decode() for v in vals)))
+        return next(iter(vals))
+    cua_home_var = cua_scope_var(b'codexHome')
+    cua_node_var = cua_scope_var(b'nodePath')
+    cua_repl_var = cua_scope_var(b'nodeReplPath')
+    assert cua.group(1) == cua_repl_var, (
+        'cua signed-node wrapper: command var %s is not nodeReplPath %s'
+        % (cua.group(1).decode(), cua_repl_var.decode()))
     cua_list = cua.group(3)
     cua_new = (cua_old
-               .replace(b'args:[]', b'args:[t+"/w.cjs",h]', 1)
-               .replace(b'command:' + cua.group(1), b'command:f', 1)
+               .replace(b'args:[]',
+                        b'args:[' + cua_home_var + b'+"/w.cjs",' + cua_repl_var + b']', 1)
+               .replace(b'command:' + cua.group(1), b'command:' + cua_node_var, 1)
                .replace(b'env_vars:Array.from(' + cua_list + b')', b'env_vars:' + cua_list, 1))
     assert len(cua_old) == len(cua_new), (
         'cua signed-node wrapper: length %d vs %d' % (len(cua_old), len(cua_new)))
@@ -1080,7 +1264,7 @@ EOF
     log "re-signed"
   else
     log "ERROR: cert signing failed (is the keychain unlocked?), falling back to ad-hoc"
-    codesign --force --deep --sign - "$STAGING" >> "$LOG" 2>&1
+    codesign --force --deep --sign - --entitlements "$BASE/certs/ent2.plist" "$STAGING" >> "$LOG" 2>&1
     log "re-signed (ad-hoc fallback)"
   fi
 
