@@ -2,6 +2,42 @@
 
 > 每个版本都写了：改了什么、为什么改、实测数据。最新的在最上面。
 
+### v1.1.11.129 — 修复 macOS 27 小组件搜不到、桌面磁贴消失
+
+**现象**：主 App 正常运行、共享快照也有最新数据，但「编辑小组件」搜索
+`OpenCode Go` 完全没有结果；已有桌面磁贴更新后也会消失。`pluginkit` 能看到
+扩展，`chronod` 也会尝试启动它，但系统始终不显示可添加的组件。
+
+**根因**：磁盘上的宿主包名为中文 `OpenCode 小组件.app`。macOS 27 的
+ExtensionKit 在启动扩展前做“appex 是否位于宿主包内”的路径校验时，把这个路径
+误判成不在宿主内：
+
+```text
+extensionkitservice: extension at [/Applications/OpenCode 小组件.app/Contents/PlugIns/OpenCodeGoWidget.appex] is not inside its containing app
+RunningBoardServices: Client not authorized
+ChronoCore: query failed ... Unknown extension process
+```
+
+`client not authorized` 因而与数据、App Group、刷新时间和签名完整性无关。
+同一份已安装二进制只把包目录改成 ASCII 的 `OpenCodeGoWidget.app` 后，系统
+小组件库立即出现小/中尺寸，扩展进程成功启动，桌面也正常显示额度和费用。
+
+**修法**：
+
+- 磁盘包名恢复为 ASCII `OpenCodeGoWidget.app`，DMG/ZIP 中的宿主文件名同步；
+  Finder、Dock、设置页仍通过 `CFBundleDisplayName` / `CFBundleName` 显示
+  「OpenCode 小组件」。
+- 安装时先撤销旧中文路径的插件与 LaunchServices 登记，再移除旧副本，避免两个
+  同 bundle id 的宿主并存。
+- 注册后同时清掉 `extensionkitservice` 与 `chronod` 的旧解析缓存。
+- 新增宿主包名回归门禁，锁定“磁盘 ASCII、显示名中文、保留旧路径迁移”。
+
+**验证**：`codesign --verify --deep --strict` 通过；系统小组件库搜索
+`OpenCode` 能看到小尺寸和中尺寸；扩展由 `chronod` 成功拉起；桌面实际渲染出
+5 小时 / 周 / 月额度与更新时间。
+
+版本 **1.1.11.129 (1111129)**。
+
 ### v1.1.11.128 — 适配 Codex 26.1215–26.1218，并修复新机自签证书生成
 
 **现象**：新电脑安装到官方 Codex `26.1218.42203` 时，Key、模型和本地代理都正常，

@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.128.dmg">
+  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.129.dmg">
     <img src="https://img.shields.io/badge/下载-DMG%20安装包-0A84FF?style=for-the-badge&logo=apple&logoColor=white" alt="DMG">
   </a>
   &nbsp;
-  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.128.zip">
+  <a href="https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.129.zip">
     <img src="https://img.shields.io/badge/下载-ZIP%20免安装-34C759?style=for-the-badge&logo=apple&logoColor=white" alt="ZIP">
   </a>
 </p>
@@ -55,7 +55,7 @@ OpenCode Go 的额度分散在官网多个页面：5 小时、周、月要分别
 
 ### 安装
 
-**DMG 推荐**：下载后打开，把 `OpenCode 小组件.app` 拖入「应用程序」。
+**DMG 推荐**：下载后打开，把 `OpenCodeGoWidget.app` 拖入「应用程序」。磁盘文件名用 ASCII 是为了让 WidgetKit 稳定识别；Finder、Dock 和界面里仍显示「OpenCode 小组件」。
 
 **ZIP 免安装**：解压后直接运行。
 
@@ -102,8 +102,8 @@ API Key 存在 macOS Keychain，workspace 凭据存在 App Group 本地存储，
 
 ## 下载直链
 
-- DMG：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.128.dmg>
-- ZIP：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.128.zip>
+- DMG：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.129.dmg>
+- ZIP：<https://github.com/Steve233333/OpenCodeGoWidget/releases/latest/download/OpenCodeGoWidget-1.1.11.129.zip>
 - 历史版本：<https://github.com/Steve233333/OpenCodeGoWidget/releases>
 
 首次打开如果提示「未验证开发者」，右键应用选「打开」即可。
@@ -477,10 +477,10 @@ cd OpenCodeGoWidget
 构建产物输出到：
 
 ```text
-/Applications/OpenCode 小组件.app
-dist/OpenCode 小组件-<版本>.dmg
-dist/OpenCode 小组件-<版本>.zip
-dist/OpenCode 小组件.app
+/Applications/OpenCodeGoWidget.app
+dist/OpenCodeGoWidget-<版本>.dmg
+dist/OpenCodeGoWidget-<版本>.zip
+dist/OpenCodeGoWidget.app
 dist/release/OpenCodeGoWidget-<版本>.dmg   # 发版用（ASCII 名）
 ```
 
@@ -489,7 +489,7 @@ dist/release/OpenCodeGoWidget-<版本>.dmg   # 发版用（ASCII 名）
 ## 常见问题
 
 **小组件搜不到？**  
-确认系统设置里小组件已启用；运行 `killall WidgetKit` 后重新添加。
+确认 `/Applications/OpenCodeGoWidget.app` 的磁盘文件名是 ASCII。v1.1.11.128 及以前把中文显示名直接用作包文件名，macOS 27 会误判 appex 不在宿主包内并拒绝启动。升级到 v1.1.11.129 后，运行 `killall extensionkitservice; killall chronod`，再由桌面「编辑小组件」搜索 `OpenCode` 重新添加。旧版自动更新器会把新包写回原中文路径，因此第一次迁移请手动删除旧 `OpenCode 小组件.app`，再拖入新版 `OpenCodeGoWidget.app`；后续自动更新无需重装。
 
 **费用图一直是空？**  
 说明 workspace 数据没配置成功。点「浏览器登录自动获取」登录一次即可；也可以回到设置重新粘贴 workspace 全链接，或重新选择 HAR 文件保存。

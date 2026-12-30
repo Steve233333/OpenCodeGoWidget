@@ -22,7 +22,12 @@ fi
 APP_BUNDLE_ID="com.steve233.opencodego"
 WIDGET_BUNDLE_ID="com.steve233.opencodego.widget"
 APP_NAME="OpenCodeGoWidget"
-APP_BUNDLE_NAME="OpenCode 小组件"
+APP_DISPLAY_NAME="OpenCode 小组件"
+# WidgetKit / ExtensionKit 会在启动扩展前校验 appex 是否位于宿主 .app 内。
+# macOS 27 对含中文的宿主文件名会误判（containsBundle 失败 → Client not authorized），
+# 因而磁盘上的包名必须保持 ASCII；用户看到的中文名由 Info.plist 的 DisplayName 提供。
+APP_BUNDLE_NAME="$APP_NAME"
+LEGACY_APP_BUNDLE_NAME="OpenCode 小组件"
 WIDGET_NAME="OpenCodeGoWidget"
 
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
@@ -106,6 +111,14 @@ echo "==> 模型档位一致性自检（models.json ↔ reasoning_registry.json�
 if [ "${SKIP_MODEL_REGISTRY_TEST:-0}" != "1" ] && [ -x "scripts/test-model-registry-sync.sh" ]; then
   if ! "scripts/test-model-registry-sync.sh"; then
     echo "!! 模型档位不同步，先修好再打包"
+    exit 1
+  fi
+fi
+
+echo "==> 小组件宿主包名自检（磁盘 ASCII / 显示名中文 / 旧中文路径迁移）"
+if [ "${SKIP_WIDGET_BUNDLE_NAME_TEST:-0}" != "1" ] && [ -x "scripts/test-widget-bundle-name.sh" ]; then
+  if ! "scripts/test-widget-bundle-name.sh"; then
+    echo "!! 小组件宿主包名自检没过，安装后会从系统小组件库里消失"
     exit 1
   fi
 fi
@@ -218,8 +231,8 @@ cat > "build/${APP_BUNDLE_NAME}.app/Contents/Info.plist" <<PLIST
 	<key>CFBundleExecutable</key><string>${APP_NAME}</string>
 	<key>CFBundleIdentifier</key><string>${APP_BUNDLE_ID}</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleName</key><string>OpenCode 小组件</string>
-	<key>CFBundleDisplayName</key><string>OpenCode 小组件</string>
+	<key>CFBundleName</key><string>${APP_DISPLAY_NAME}</string>
+	<key>CFBundleDisplayName</key><string>${APP_DISPLAY_NAME}</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
 	<key>CFBundleVersion</key><string>${BUILD_NUMBER}</string>
@@ -291,7 +304,7 @@ swiftc -parse-as-library -application-extension -target "$TARGET" -sdk "$SDK" -s
 
 SIGN_IDENTITY="-"
 SIGN_ARGS=(--sign "$SIGN_IDENTITY")
-echo "!! 强制 ad-hoc 签名（保证 Dock 中文名与签名校验通过）"
+echo "!! 强制 ad-hoc 签名（保留 entitlements，显示名仍由 Info.plist 提供中文）"
 
 echo "==> 签名 Widget"
 if [ "$SIGN_IDENTITY" = "-" ]; then
@@ -353,8 +366,15 @@ for rel in "build/${APP_BUNDLE_NAME}.app" "build/staging/${APP_BUNDLE_NAME}.app"
 done
 
 echo "==> 安装到 /Applications"
+LEGACY_APP="/Applications/${LEGACY_APP_BUNDLE_NAME}.app"
+if [ -d "$LEGACY_APP" ]; then
+  # v1.1.11.128 及以前把中文显示名同时用作磁盘文件名，WidgetKit 在 macOS 27 会把
+  # appex 误判为“不在宿主包内”。先撤旧登记再迁移到 ASCII 路径，避免两个同 bundle id 的副本并存。
+  "$LSREGISTER" -u "$LEGACY_APP" 2>/dev/null || true
+  pluginkit -r "$LEGACY_APP/Contents/PlugIns/${WIDGET_NAME}.appex" 2>/dev/null || true
+  rm -rf "$LEGACY_APP"
+fi
 rm -rf "/Applications/OpenCodeGoWidget.app"
-rm -rf "/Applications/${APP_BUNDLE_NAME}.app"
 ditto "build/${APP_BUNDLE_NAME}.app" "/Applications/${APP_BUNDLE_NAME}.app"
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force "${SIGN_ARGS[@]}" --entitlements Resources/app.entitlements.plist "/Applications/${APP_BUNDLE_NAME}.app"
@@ -450,6 +470,7 @@ ls -lh "$DIST_DIR" 2>&1 | tail -20
 # 副本）。chronod 渲染磁贴时解析到死记录，判定版本不匹配就拒绝刷新，并把重试推到一小时之后。
 # `lsregister -u` 对"路径已不存在"的记录无效，唯一办法是让 chronod 丢掉旧解析缓存。
 "$LSREGISTER" -f "/Applications/${APP_BUNDLE_NAME}.app" 2>/dev/null || true
+killall extensionkitservice 2>/dev/null || true
 killall chronod 2>/dev/null || true
 sleep 2
 echo "   已刷新小组件注册（chronod 会由系统自动拉起）"
